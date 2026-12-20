@@ -15,13 +15,32 @@ import { isNonNegativeInteger, isRecord } from '../utils/helpers';
  * - Storage being unavailable (private mode, quota, disabled) never crashes the game.
  */
 
-export const STORAGE_KEYS = {
+const ACCOUNT_KEYS = {
   bestScore: 'dtby_best_score',
   playerStats: 'dtby_player_stats',
   achievements: 'dtby_achievements',
   settings: 'dtby_settings',
   dailyChallenge: 'dtby_daily_challenge',
-} as const;
+};
+
+/**
+ * Two progress namespaces:
+ *  - 'account': a local cache of the logged-in player's server profile,
+ *  - 'guest':   the real progress of a player who is not logged in (kept only on this device).
+ * Keeping them apart means a logged-in player (or another person on the same device)
+ * never overwrites a guest's progress. Settings are a device preference and are shared.
+ */
+export type StorageNamespace = 'account' | 'guest';
+
+export const STORAGE_KEYS = { ...ACCOUNT_KEYS };
+
+export function setStorageNamespace(namespace: StorageNamespace): void {
+  const prefix = namespace === 'guest' ? 'dtby_guest_' : 'dtby_';
+  STORAGE_KEYS.bestScore = `${prefix}best_score`;
+  STORAGE_KEYS.playerStats = `${prefix}player_stats`;
+  STORAGE_KEYS.achievements = `${prefix}achievements`;
+  STORAGE_KEYS.dailyChallenge = `${prefix}daily_challenge`;
+}
 
 const DIFFICULTIES: readonly Difficulty[] = ['easy', 'medium', 'hard'];
 const ACHIEVEMENT_IDS: readonly AchievementId[] = [

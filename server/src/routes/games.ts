@@ -8,7 +8,8 @@ const uuidParams = {
 } as const;
 
 /**
- * Game flow (all require a valid access token):
+ * Game flow. Playing (POST) works for logged-in players and, when ALLOW_GUEST_PLAY is on, for guests.
+ * History (GET) requires a logged-in player.
  *  POST /games                 start a round → 10 questions WITHOUT answers
  *  POST /games/:id/answers     submit one answer → verdict, correct answer, explanation, score
  *  POST /games/:id/complete    finish → result, stats, achievements, best score
@@ -18,11 +19,14 @@ const uuidParams = {
  */
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
   const { games } = app.deps;
-  app.addHook('preHandler', app.authenticate);
+  // Each route sets its own preHandler: playing allows guests, history does not.
+  const play = { preHandler: app.authenticateOrGuest };
+  const loggedIn = { preHandler: app.authenticate };
 
   app.post<{ Body: { mode: GameMode; difficulty?: Difficulty; dateKey?: string } }>(
     '/',
     {
+      ...play,
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
       schema: {
         body: {
@@ -39,13 +43,14 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       reply.status(201);
-      return games.startSession(request.userId as string, request.body);
+      return games.startSession(request.userId, request.body);
     },
   );
 
   app.post<{ Params: { id: string }; Body: AnswerSubmission }>(
     '/:id/answers',
     {
+      ...play,
       schema: {
         params: uuidParams,
         body: {
@@ -60,25 +65,25 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    async (request) => games.submitAnswer(request.userId as string, request.params.id, request.body),
+    async (request) => games.submitAnswer(request.userId, request.params.id, request.body),
   );
 
-  app.post<{ Params: { id: string } }>('/:id/complete', { schema: { params: uuidParams } }, async (request) =>
-    games.completeSession(request.userId as string, request.params.id),
+  app.post<{ Params: { id: string } }>('/:id/complete', { ...play, schema: { params: uuidParams } }, async (request) =>
+    games.completeSession(request.userId, request.params.id),
   );
 
-  app.post<{ Params: { id: string } }>('/:id/abandon', { schema: { params: uuidParams } }, async (request, reply) => {
-    await games.abandonSession(request.userId as string, request.params.id);
+  app.post<{ Params: { id: string } }>('/:id/abandon', { ...play, schema: { params: uuidParams } }, async (request, reply) => {
+    await games.abandonSession(request.userId, request.params.id);
     return reply.status(204).send();
   });
 
   app.get<{ Querystring: { limit?: number } }>(
     '/',
-    { schema: { querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 } } } } },
+    { ...loggedIn, schema: { querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 } } } } },
     async (request) => ({ games: await games.history(request.userId as string, request.query.limit ?? 20) }),
   );
 
-  app.get<{ Params: { id: string } }>('/:id', { schema: { params: uuidParams } }, async (request) =>
+  app.get<{ Params: { id: string } }>('/:id', { ...loggedIn, schema: { params: uuidParams } }, async (request) =>
     games.getResult(request.userId as string, request.params.id),
   );
 }

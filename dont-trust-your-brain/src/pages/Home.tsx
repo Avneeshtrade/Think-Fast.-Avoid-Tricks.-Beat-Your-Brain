@@ -7,6 +7,10 @@ import { calculateAccuracy, formatNumber } from '../utils/helpers';
 
 interface HomeProps {
   user: PublicUser | null;
+  platform: 'crazygames' | 'web';
+  /** False on CrazyGames when accounts are not available on that site. */
+  canLogin: boolean;
+  allowGuestPlay: boolean;
   authLoading: boolean;
   starting: boolean;
   bestScore: number;
@@ -27,6 +31,9 @@ interface HomeProps {
 
 export function Home({
   user,
+  platform,
+  canLogin,
+  allowGuestPlay,
   authLoading,
   starting,
   bestScore,
@@ -45,6 +52,7 @@ export function Home({
   onAdmin,
 }: HomeProps) {
   const unlockedCount = ACHIEVEMENTS.filter((a) => achievements[a.id]).length;
+  const onCrazyGames = platform === 'crazygames';
   const lifetimeAccuracy = calculateAccuracy(stats.totalCorrect, stats.totalQuestionsPlayed);
 
   return (
@@ -59,7 +67,7 @@ export function Home({
                 <ShieldCheck size={18} aria-hidden="true" /> Admin
               </button>
             )}
-            <span className="account-chip" title={user.email}>
+            <span className="account-chip" title={user.email ?? user.displayName}>
               {user.avatarUrl ? (
                 <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" />
               ) : (
@@ -67,15 +75,19 @@ export function Home({
               )}
               <span>{user.displayName}</span>
             </span>
-            <button type="button" className="icon-button" onClick={onLogout} aria-label="Log out" title="Log out">
-              <LogOut size={18} />
-            </button>
+            {/* CrazyGames rule: no in-game logout (players log out on CrazyGames itself). */}
+            {!onCrazyGames && (
+              <button type="button" className="icon-button" onClick={onLogout} aria-label="Log out" title="Log out">
+                <LogOut size={18} />
+              </button>
+            )}
           </>
-        ) : (
+        ) : canLogin ? (
+          // Top-right, small, never blocking play (CrazyGames rule for the login button).
           <button type="button" className="btn btn--ghost btn--small" onClick={onLogin}>
-            <LogIn size={18} aria-hidden="true" /> Log in / Sign up
+            <LogIn size={18} aria-hidden="true" /> {onCrazyGames ? 'Login with CrazyGames' : 'Log in / Sign up'}
           </button>
-        )}
+        ) : null}
       </div>
 
       <section className="hero">
@@ -112,7 +124,15 @@ export function Home({
             <SettingsIcon size={20} aria-hidden="true" /> Settings
           </button>
         </div>
-        {!user && !authLoading && <p className="muted menu__note">Log in or sign up to play — your scores are saved to your account.</p>}
+        {!user && !authLoading && (
+          <p className="muted menu__note">
+            {allowGuestPlay
+              ? canLogin
+                ? 'Playing as a guest — progress is saved on this device. Log in to keep it on your account.'
+                : 'Playing as a guest — progress is saved on this device.'
+              : 'Log in or sign up to play — your scores are saved to your account.'}
+          </p>
+        )}
       </nav>
 
       <section className="stats-grid" aria-label="Your progress">
@@ -142,7 +162,9 @@ export function Home({
         </div>
         {stats.gamesPlayed === 0 ? (
           <p className="empty-state">
-            {user ? 'No games yet — your brain is waiting. Finish a round to start unlocking badges.' : 'Sign in to track achievements across devices.'}
+            {user || allowGuestPlay
+              ? 'No games yet — your brain is waiting. Finish a round to start unlocking badges.'
+              : 'Sign in to track achievements across devices.'}
           </p>
         ) : null}
         <ul className="badge-list">

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PublicUser } from '../game/types/game.types';
-import { api, onAuthLost, refreshSession, setAccessToken } from '../services/apiClient';
+import { api, onAuthLost, refreshSession, setAccessToken, setReauthenticator } from '../services/apiClient';
+import * as crazygames from '../platform/crazygames';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
@@ -8,6 +9,14 @@ export interface AuthController {
   status: AuthStatus;
   user: PublicUser | null;
   googleClientId: string | null;
+  /** 'crazygames' in the CrazyGames build: identity comes only from the CrazyGames account. */
+  platform: 'crazygames' | 'web';
+  /** Players who are not logged in can play (always true on CrazyGames). */
+  allowGuestPlay: boolean;
+  /** CrazyGames build: the "Login with CrazyGames" button can be shown. */
+  crazyGamesLoginAvailable: boolean;
+  /** Opens the CrazyGames login prompt (CrazyGames build, from a click only). */
+  loginWithCrazyGames: () => Promise<void>;
   /** True when the server could not be reached while restoring the session. */
   serverUnavailable: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -28,8 +37,89 @@ export function useAuth(): AuthController {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [serverUnavailable, setServerUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [allowGuestPlay, setAllowGuestPlay] = useState(crazygames.IS_CRAZYGAMES);
+  const [crazyGamesLoginAvailable, setCrazyGamesLoginAvailable] = useState(false);
+  const statusRef = useRef<AuthStatus>('loading');
+  statusRef.current = status;
+  const syncPending = useRef(false);
 
+  /** Re-reads the CrazyGames account (after a login during play). Deduplicated. */
+  const resyncCrazyGames = useCallback(() => {
+    if (syncPending.current) return;
+    syncPending.current = true;
+    setAttempt((n) => n + 1);
+  }, []);
+
+  // ---- CrazyGames build ------------------------------------------------------
+  // At every game start, ask the SDK who is logged in right now and exchange that
+  // token for the linked game account. Guests (userNotAuthenticated) play without an account.
   useEffect(() => {
+    if (!crazygames.IS_CRAZYGAMES) return undefined;
+    let cancelled = false;
+    if (statusRef.current !== 'authenticated') setStatus('loading');
+    setReauthenticator(async () => {
+      const token = await crazygames.getUserToken();
+      if (!token) return null;
+      try {
+        return await api.crazygames(token);
+      } catch {
+        return null;
+      }
+    });
+    (async () => {
+      const [available, config, token] = await Promise.all([
+        crazygames.isAccountAvailable(),
+        api.authConfig().catch(() => null),
+        crazygames.getUserToken(),
+      ]);
+      if (cancelled) return;
+      setCrazyGamesLoginAvailable(available);
+      setAllowGuestPlay(true);
+      setServerUnavailable(config === null);
+      if (!token) {
+        setAccessToken(null);
+        setUserState(null);
+        setStatus('anonymous');
+        return;
+      }
+      try {
+        const auth = await api.crazygames(token);
+        if (cancelled) return;
+        setUserState(auth.user);
+        setStatus('authenticated');
+      } catch {
+        if (cancelled) return;
+        // Server unreachable or token rejected: still let them play as a guest.
+        setServerUnavailable(true);
+        setAccessToken(null);
+        setUserState(null);
+        setStatus('anonymous');
+      }
+    })().finally(() => {
+      syncPending.current = false;
+      crazygames.loadingStop();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  // A guest who logs in on CrazyGames while playing: switch to their account.
+  // (Logging out on CrazyGames reloads the whole page, so nothing is needed for that.)
+  useEffect(() => {
+    if (!crazygames.IS_CRAZYGAMES) return undefined;
+    return crazygames.onAuthChange((cgUser) => {
+      if (cgUser && statusRef.current !== 'authenticated') resyncCrazyGames();
+    });
+  }, [resyncCrazyGames]);
+
+  const loginWithCrazyGames = useCallback(async () => {
+    if (await crazygames.showAuthPrompt()) resyncCrazyGames();
+  }, [resyncCrazyGames]);
+
+  // ---- Own website build ------------------------------------------------------
+  useEffect(() => {
+    if (crazygames.IS_CRAZYGAMES) return undefined;
     let cancelled = false;
     setStatus('loading');
     (async () => {
@@ -37,6 +127,7 @@ export function useAuth(): AuthController {
         const [config, session] = await Promise.all([api.authConfig().catch(() => null), refreshSession()]);
         if (cancelled) return;
         setGoogleClientId(config?.googleClientId ?? null);
+        setAllowGuestPlay(config?.allowGuestPlay ?? true);
         setServerUnavailable(false);
         if (session) {
           setUserState(session.user);
@@ -95,8 +186,39 @@ export function useAuth(): AuthController {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
+  const platform: 'crazygames' | 'web' = crazygames.IS_CRAZYGAMES ? 'crazygames' : 'web';
+
   return useMemo(
-    () => ({ status, user, googleClientId, serverUnavailable, login, signup, loginWithGoogle, logout, setUser: setUserState, retry }),
-    [status, user, googleClientId, serverUnavailable, login, signup, loginWithGoogle, logout, retry],
+    () => ({
+      status,
+      user,
+      googleClientId,
+      platform,
+      allowGuestPlay,
+      crazyGamesLoginAvailable,
+      loginWithCrazyGames,
+      serverUnavailable,
+      login,
+      signup,
+      loginWithGoogle,
+      logout,
+      setUser: setUserState,
+      retry,
+    }),
+    [
+      status,
+      user,
+      googleClientId,
+      platform,
+      allowGuestPlay,
+      crazyGamesLoginAvailable,
+      loginWithCrazyGames,
+      serverUnavailable,
+      login,
+      signup,
+      loginWithGoogle,
+      logout,
+      retry,
+    ],
   );
 }

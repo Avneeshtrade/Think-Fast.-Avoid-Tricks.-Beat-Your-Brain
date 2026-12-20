@@ -13,19 +13,22 @@ import type {
   UnlockedAchievements,
 } from '../shared/types';
 import type { GoogleProfile } from '../auth/google';
+import type { CrazyGamesProfile } from '../auth/crazygames';
 
 export interface UserRow {
   id: string;
-  email: string;
+  /** NULL for CrazyGames accounts. */
+  email: string | null;
   display_name: string;
   password_hash: string | null;
   google_sub: string | null;
+  crazygames_user_id: string | null;
   avatar_url: string | null;
   role: UserRole;
   created_at: Date;
 }
 
-const USER_COLUMNS = 'id, email, display_name, password_hash, google_sub, avatar_url, role, created_at';
+const USER_COLUMNS = 'id, email, display_name, password_hash, google_sub, crazygames_user_id, avatar_url, role, created_at';
 
 export function toPublicUser(row: UserRow): PublicUser {
   return {
@@ -36,6 +39,7 @@ export function toPublicUser(row: UserRow): PublicUser {
     avatarUrl: row.avatar_url,
     hasPassword: row.password_hash !== null,
     hasGoogle: row.google_sub !== null,
+    hasCrazyGames: row.crazygames_user_id !== null,
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -113,9 +117,41 @@ export async function findOrCreateGoogleUser(db: Queryable, google: GoogleProfil
   return rows[0];
 }
 
+/**
+ * Finds or creates the account linked to a verified CrazyGames identity.
+ * The link is made on the unique CrazyGames userId only (usernames can change).
+ * Username and avatar are refreshed on every sign-in because players can change them on CrazyGames.
+ */
+export async function findOrCreateCrazyGamesUser(
+  db: Queryable,
+  cg: CrazyGamesProfile,
+): Promise<{ user: UserRow; created: boolean }> {
+  const name = cleanDisplayName(cg.username, '');
+  const existing = await db.query<UserRow>(
+    `UPDATE users SET display_name = $2, avatar_url = $3, last_login_at = now(), updated_at = now()
+     WHERE crazygames_user_id = $1 RETURNING ${USER_COLUMNS}`,
+    [cg.userId, name, cg.profilePictureUrl],
+  );
+  if (existing.rows[0]) return { user: existing.rows[0], created: false };
+
+  const { rows } = await db.query<UserRow>(
+    `INSERT INTO users (email, display_name, crazygames_user_id, avatar_url, last_login_at)
+     VALUES (NULL, $1, $2, $3, now())
+     ON CONFLICT (crazygames_user_id) DO UPDATE SET display_name = EXCLUDED.display_name,
+       avatar_url = EXCLUDED.avatar_url, last_login_at = now(), updated_at = now()
+     RETURNING ${USER_COLUMNS}, (xmax = 0) AS inserted`,
+    [name, cg.userId, cg.profilePictureUrl],
+  );
+  const row = rows[0] as UserRow & { inserted?: boolean };
+  const created = row.inserted === true;
+  delete row.inserted;
+  if (created) await createProfileRows(db, row.id);
+  return { user: row, created };
+}
+
 /** Promotes the user to admin if their email is listed in ADMIN_EMAILS. */
 export async function applyAdminEmails(db: Queryable, user: UserRow, adminEmails: readonly string[]): Promise<UserRow> {
-  if (user.role === 'admin' || !adminEmails.includes(normalizeEmail(user.email))) return user;
+  if (user.role === 'admin' || !user.email || !adminEmails.includes(normalizeEmail(user.email))) return user;
   const { rows } = await db.query<UserRow>(`UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1 RETURNING ${USER_COLUMNS}`, [user.id]);
   return rows[0] ?? user;
 }

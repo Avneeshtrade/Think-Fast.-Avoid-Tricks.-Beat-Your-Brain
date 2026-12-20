@@ -11,6 +11,7 @@ import { Result } from './pages/Result';
 import { Settings } from './pages/Settings';
 import type { GameMode } from './game/types/game.types';
 import { audioService } from './services/audioService';
+import * as crazygames from './platform/crazygames';
 
 // Phaser (~1 MB) is only downloaded when the player first starts a round.
 const Game = lazy(() => import('./pages/Game'));
@@ -32,7 +33,8 @@ function pageFromHash(): Page {
  */
 export default function App() {
   const auth = useAuth();
-  const game = useGame(auth.user, auth.status);
+  const game = useGame(auth.user, auth.status, auth.allowGuestPlay);
+  const onCrazyGames = auth.platform === 'crazygames';
   const [page, setPage] = useState<Page>(() => pageFromHash());
 
   const navigate = useCallback((next: Page, replace = false) => {
@@ -76,22 +78,34 @@ export default function App() {
     return () => document.removeEventListener('click', onClick);
   }, []);
 
-  // If the session is lost while on a page that needs it, go home.
+  // If the session is lost while on a page that needs it, go home (only when guests cannot play).
   useEffect(() => {
-    if (auth.status === 'anonymous' && (page === 'game' || page === 'result')) navigate('home', true);
-  }, [auth.status, page, navigate]);
+    if (!auth.allowGuestPlay && auth.status === 'anonymous' && (page === 'game' || page === 'result')) navigate('home', true);
+  }, [auth.status, auth.allowGuestPlay, page, navigate]);
+
+  // CrazyGames: report when the player is actually playing a round.
+  useEffect(() => {
+    if (page === 'game' && game.launch) crazygames.gameplayStart();
+    else crazygames.gameplayStop();
+  }, [page, game.launch]);
+
+  // CrazyGames allows no in-game login page: send anyone landing on #/auth back home.
+  useEffect(() => {
+    if (onCrazyGames && page === 'auth') navigate('home', true);
+  }, [onCrazyGames, page, navigate]);
 
   const { startGame, completeGame, abandonGame, lastSummary } = game;
 
   const handleStart = useCallback(
     async (mode: GameMode) => {
-      if (auth.status !== 'authenticated') {
+      if (auth.status === 'loading') return;
+      if (auth.status !== 'authenticated' && !auth.allowGuestPlay) {
         navigate('auth');
         return;
       }
       if (await startGame(mode)) navigate('game');
     },
-    [auth.status, startGame, navigate],
+    [auth.status, auth.allowGuestPlay, startGame, navigate],
   );
 
   const handlePlayAgain = useCallback(async () => {
@@ -115,9 +129,19 @@ export default function App() {
 
   const goHome = useCallback(() => navigate('home', true), [navigate]);
 
+  // On CrazyGames the only login is the CrazyGames prompt; elsewhere it is the in-game login page.
+  const handleLogin = useCallback(() => {
+    if (onCrazyGames) void auth.loginWithCrazyGames();
+    else navigate('auth');
+  }, [onCrazyGames, auth, navigate]);
+  const canLogin = onCrazyGames ? auth.crazyGamesLoginAvailable : true;
+
   const homePage = (
     <Home
       user={auth.user}
+      platform={auth.platform}
+      canLogin={canLogin}
+      allowGuestPlay={auth.allowGuestPlay}
       authLoading={auth.status === 'loading'}
       starting={game.starting}
       bestScore={game.bestScore}
@@ -131,7 +155,7 @@ export default function App() {
       onHowToPlay={() => navigate('how-to-play')}
       onSettings={() => navigate('settings')}
       onLeaderboard={() => navigate('leaderboard')}
-      onLogin={() => navigate('auth')}
+      onLogin={handleLogin}
       onLogout={() => void handleLogout()}
       onAdmin={() => navigate('admin')}
     />
@@ -178,7 +202,7 @@ export default function App() {
       break;
     case 'auth':
       content =
-        auth.status === 'authenticated' ? (
+        auth.status === 'authenticated' || onCrazyGames ? (
           homePage
         ) : (
           <Auth auth={auth} onBack={goHome} onSuccess={goHome} />
@@ -189,11 +213,13 @@ export default function App() {
         <Settings
           settings={game.settings}
           user={auth.user}
+          platform={auth.platform}
+          canLogin={canLogin}
           onChange={game.updateSettings}
           onReset={game.resetProgress}
           onUserUpdated={auth.setUser}
           onLogout={() => void handleLogout()}
-          onLogin={() => navigate('auth')}
+          onLogin={handleLogin}
           onBack={goHome}
         />
       );

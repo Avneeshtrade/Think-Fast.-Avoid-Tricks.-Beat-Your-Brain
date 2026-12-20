@@ -15,6 +15,7 @@ import type {
 import { audioService } from '../services/audioService';
 import { ApiError, api } from '../services/apiClient';
 import * as storage from '../services/storageService';
+import { applyGameResult, evaluateAchievements, updateDailyRecord } from '../services/progressService';
 import { toDateKey } from '../utils/helpers';
 
 export type ResultSummary = GameCompletion;
@@ -54,7 +55,11 @@ function describeError(error: unknown): string {
  * for questions, scores, stats and achievements; LocalStorage keeps a cached copy
  * so the home screen renders instantly and settings work before signing in.
  */
-export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authenticated' | 'anonymous'): GameController {
+export function useGame(
+  user: PublicUser | null,
+  authStatus: 'loading' | 'authenticated' | 'anonymous',
+  allowGuestPlay = false,
+): GameController {
   const [settings, setSettings] = useState<Settings>(() => storage.loadSettings());
   const [stats, setStats] = useState<PlayerStats>(() => storage.loadStats());
   const [bestScore, setBestScore] = useState<number>(() => storage.loadBestScore());
@@ -88,6 +93,17 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   const userId = user?.id ?? null;
   useEffect(() => {
     if (authStatus === 'loading') return undefined;
+    if (!userId && allowGuestPlay) {
+      // Guest: progress lives only on this device, in its own storage namespace.
+      storage.setStorageNamespace('guest');
+      setStats(storage.loadStats());
+      setBestScore(storage.loadBestScore());
+      setAchievements(storage.loadAchievements());
+      setDaily(storage.loadDailyChallenge());
+      setLastSummary(null);
+      return undefined;
+    }
+    storage.setStorageNamespace('account');
     if (!userId) {
       storage.resetProgress();
       setStats(storage.loadStats());
@@ -114,7 +130,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
     return () => {
       cancelled = true;
     };
-  }, [userId, authStatus, applyProfile]);
+  }, [userId, authStatus, applyProfile, allowGuestPlay]);
 
   useEffect(() => {
     audioService.setSoundEnabled(settings.soundEnabled);
@@ -170,9 +186,36 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   const completeGame = useCallback(async (): Promise<ResultSummary> => {
     if (!sessionId) throw new Error('No active game.');
     const completion = await api.completeGame(sessionId);
-    applyProfile(completion.profile, false);
-    setLastSummary(completion);
-    return completion;
+    if (completion.profile) {
+      applyProfile(completion.profile, false);
+      setLastSummary(completion);
+      return completion;
+    }
+    // Guest round: the server scored it; apply the same progress rules locally.
+    const { result } = completion;
+    const previousBest = storage.loadBestScore();
+    const currentAchievements = storage.loadAchievements();
+    const nextStats = applyGameResult(storage.loadStats(), result);
+    const newAchievements = evaluateAchievements(nextStats, result, currentAchievements);
+    const now = Date.now();
+    const nextAchievements = { ...currentAchievements };
+    for (const id of newAchievements) nextAchievements[id] = now;
+    nextStats.totalAchievements = Object.keys(nextAchievements).length;
+    const nextBest = Math.max(previousBest, result.score);
+    storage.saveStats(nextStats);
+    storage.saveBestScore(nextBest);
+    storage.saveAchievements(nextAchievements);
+    setStats(nextStats);
+    setBestScore(nextBest);
+    setAchievements(nextAchievements);
+    if (result.mode === 'daily' && result.dateKey) {
+      const nextDaily = updateDailyRecord(storage.loadDailyChallenge(), result, result.dateKey);
+      storage.saveDailyChallenge(nextDaily);
+      setDaily(nextDaily);
+    }
+    const summary: ResultSummary = { ...completion, newAchievements, previousBest, isNewBest: result.score > previousBest };
+    setLastSummary(summary);
+    return summary;
   }, [sessionId, applyProfile]);
 
   const abandonGame = useCallback(() => {
@@ -192,10 +235,19 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   );
 
   const resetProgress = useCallback(async () => {
+    if (!userId) {
+      storage.resetProgress();
+      setStats(storage.loadStats());
+      setBestScore(0);
+      setAchievements({});
+      setDaily(null);
+      setLastSummary(null);
+      return;
+    }
     const profile = await api.resetProgress();
     applyProfile(profile, false);
     setLastSummary(null);
-  }, [applyProfile]);
+  }, [applyProfile, userId]);
 
   const clearError = useCallback(() => setError(null), []);
 

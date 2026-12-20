@@ -53,6 +53,12 @@ export class ApiError extends Error {
 let accessToken: string | null = null;
 let refreshInFlight: Promise<AuthResponse | null> | null = null;
 let authLostHandler: (() => void) | null = null;
+/** How to get a new access token after a 401. Default: the refresh cookie. CrazyGames: a fresh SDK token. */
+let reauthenticate: () => Promise<AuthResponse | null> = () => refreshSession();
+
+export function setReauthenticator(fn: (() => Promise<AuthResponse | null>) | null): void {
+  reauthenticate = fn ?? (() => refreshSession());
+}
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
@@ -118,7 +124,7 @@ async function parse<T>(response: Response): Promise<T> {
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   let response = await rawFetch(path, options);
   if (response.status === 401 && options.auth) {
-    const refreshed = await refreshSession();
+    const refreshed = await reauthenticate();
     if (refreshed) {
       response = await rawFetch(path, options);
     } else {
@@ -159,6 +165,8 @@ export const api = {
   signup: (email: string, password: string, displayName: string) => authRequest('/auth/signup', { email, password, displayName }),
   login: (email: string, password: string) => authRequest('/auth/login', { email, password }),
   google: (credential: string) => authRequest('/auth/google', { credential }),
+  /** Exchanges a CrazyGames SDK user token for a session of the linked game account. */
+  crazygames: (token: string) => authRequest('/auth/crazygames', { token }),
   logout: async (): Promise<void> => {
     try {
       await request<void>('/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'dtby' } });

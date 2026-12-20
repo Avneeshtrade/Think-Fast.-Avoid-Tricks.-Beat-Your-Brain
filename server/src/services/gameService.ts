@@ -22,7 +22,8 @@ import { getAchievements, getProfile, statsFromRow, type StatsRow } from './user
 
 interface SessionRow {
   id: string;
-  user_id: string;
+  /** NULL for a round started by a guest (not logged in). */
+  user_id: string | null;
   mode: GameMode;
   difficulty: Difficulty;
   date_key: string | null;
@@ -75,7 +76,7 @@ export class GameService {
 
   /** Picks the round's questions on the server and stores the session. Answers are never sent. */
   async startSession(
-    userId: string,
+    userId: string | null,
     input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string },
   ): Promise<GameSessionStart> {
     const bank = await this.questions.getActive();
@@ -90,7 +91,7 @@ export class GameService {
       dateKey = resolveDailyDateKey(input.dateKey);
       difficulty = DAILY_DIFFICULTY;
       random = mulberry32(dailySeed(dateKey));
-    } else {
+    } else if (userId) {
       // Avoid repeating the previous classic round's questions.
       const { rows } = await this.db.query<{ question_ids: string[] }>(
         `SELECT question_ids FROM game_sessions WHERE user_id = $1 AND mode = 'classic' ORDER BY started_at DESC LIMIT 1`,
@@ -117,7 +118,7 @@ export class GameService {
   }
 
   /** Validates and scores one answer. Answers must arrive in order, once each. */
-  async submitAnswer(userId: string, sessionId: string, submission: AnswerSubmission): Promise<AnswerFeedback> {
+  async submitAnswer(userId: string | null, sessionId: string, submission: AnswerSubmission): Promise<AnswerFeedback> {
     return withTransaction(this.db, async (client) => {
       const session = await this.lockSession(client, userId, sessionId);
       if (session.status !== 'active') throw conflict('This game is already finished.');
@@ -174,12 +175,38 @@ export class GameService {
     });
   }
 
-  /** Finishes the round: updates stats, achievements, best score and daily record in one transaction. */
-  async completeSession(userId: string, sessionId: string): Promise<GameCompletion> {
+  /**
+   * Finishes the round: updates stats, achievements, best score and daily record in one transaction.
+   * Guests get the scored result only (profile: null); their progress is kept on their device.
+   * A guest round finished after the player logged in mid-round is saved to their account.
+   */
+  async completeSession(userId: string | null, sessionId: string): Promise<GameCompletion> {
     return withTransaction(this.db, async (client) => {
       const session = await this.lockSession(client, userId, sessionId);
       if (session.status === 'abandoned') throw conflict('This game was abandoned.');
       const answers = await this.loadAnswers(client, sessionId);
+
+      if (!userId) {
+        if (answers.length < session.question_ids.length && session.status !== 'completed') {
+          throw conflict('Answer every question before finishing.');
+        }
+        if (session.status !== 'completed') {
+          const guestResult = await this.buildResult(session, answers);
+          await client.query(
+            `UPDATE game_sessions SET status = 'completed', accuracy = $2, average_response_ms = $3, completed_at = now() WHERE id = $1`,
+            [sessionId, guestResult.accuracy, guestResult.averageResponseMs],
+          );
+        }
+        const done = await client.query<SessionRow>('SELECT * FROM game_sessions WHERE id = $1', [sessionId]);
+        const result = await this.buildResult(done.rows[0], answers);
+        return { result, newAchievements: [], previousBest: 0, isNewBest: false, profile: null };
+      }
+
+      if (session.user_id === null && session.status === 'active') {
+        // Started as a guest, logged in during the round: the round now belongs to this account.
+        await client.query('UPDATE game_sessions SET user_id = $2 WHERE id = $1', [sessionId, userId]);
+        session.user_id = userId;
+      }
 
       if (session.status === 'completed') {
         // Idempotent: repeat calls return the stored result without double-counting.
@@ -260,13 +287,17 @@ export class GameService {
     });
   }
 
-  async abandonSession(userId: string, sessionId: string): Promise<void> {
+  async abandonSession(userId: string | null, sessionId: string): Promise<void> {
     const { rowCount } = await this.db.query(
-      `UPDATE game_sessions SET status = 'abandoned', completed_at = now() WHERE id = $1 AND user_id = $2 AND status = 'active'`,
+      `UPDATE game_sessions SET status = 'abandoned', completed_at = now()
+       WHERE id = $1 AND (user_id IS NULL OR user_id = $2) AND status = 'active'`,
       [sessionId, userId],
     );
     if (!rowCount) {
-      const exists = await this.db.query('SELECT 1 FROM game_sessions WHERE id = $1 AND user_id = $2', [sessionId, userId]);
+      const exists = await this.db.query('SELECT 1 FROM game_sessions WHERE id = $1 AND (user_id IS NULL OR user_id = $2)', [
+        sessionId,
+        userId,
+      ]);
       if (!exists.rowCount) throw notFound('Game not found.');
     }
   }
@@ -312,11 +343,15 @@ export class GameService {
 
   // -------------------------------------------------------------------------
 
-  private async lockSession(client: DbClient, userId: string, sessionId: string): Promise<SessionRow> {
-    const { rows } = await client.query<SessionRow>('SELECT * FROM game_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
-      sessionId,
-      userId,
-    ]);
+  /**
+   * A player may use their own rounds and guest rounds (whose random id only the player who
+   * started them knows). A guest (userId null) may only use guest rounds.
+   */
+  private async lockSession(client: DbClient, userId: string | null, sessionId: string): Promise<SessionRow> {
+    const { rows } = await client.query<SessionRow>(
+      'SELECT * FROM game_sessions WHERE id = $1 AND (user_id IS NULL OR user_id = $2) FOR UPDATE',
+      [sessionId, userId],
+    );
     if (!rows[0]) throw notFound('Game not found.');
     return rows[0];
   }

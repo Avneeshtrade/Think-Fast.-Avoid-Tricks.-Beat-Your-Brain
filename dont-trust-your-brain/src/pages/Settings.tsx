@@ -9,6 +9,8 @@ import { api } from '../services/apiClient';
 interface SettingsProps {
   settings: SettingsData;
   user: PublicUser | null;
+  platform: 'crazygames' | 'web';
+  canLogin: boolean;
   onChange: (patch: Partial<SettingsData>) => void;
   onReset: () => Promise<void>;
   onUserUpdated: (user: PublicUser) => void;
@@ -54,7 +56,7 @@ function Toggle({ id, label, description, checked, icon, onChange }: ToggleProps
   );
 }
 
-export function Settings({ settings, user, onChange, onReset, onUserUpdated, onLogout, onLogin, onBack }: SettingsProps) {
+export function Settings({ settings, user, platform, canLogin, onChange, onReset, onUserUpdated, onLogout, onLogin, onBack }: SettingsProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetDone, setResetDone] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export function Settings({ settings, user, onChange, onReset, onUserUpdated, onL
   const [name, setName] = useState(user?.displayName ?? '');
   const [nameStatus, setNameStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
+  const onCrazyGames = platform === 'crazygames';
 
   const saveName = async (): Promise<void> => {
     const trimmed = name.trim();
@@ -101,10 +104,15 @@ export function Settings({ settings, user, onChange, onReset, onUserUpdated, onL
 
       <section className="card">
         <h2>Account</h2>
-        {user ? (
+        {user && onCrazyGames ? (
+          // CrazyGames rule: name and avatar come from the CrazyGames account; no in-game editing or logout.
+          <p className="muted account-email">
+            Logged in as <strong>{user.displayName}</strong> with your CrazyGames account. Change your name or avatar on CrazyGames.
+          </p>
+        ) : user ? (
           <>
             <p className="muted account-email">
-              {user.email} · {[user.hasPassword && 'Email & password', user.hasGoogle && 'Google'].filter(Boolean).join(' + ')}
+              {user.email ?? user.displayName} · {[user.hasPassword && 'Email & password', user.hasGoogle && 'Google'].filter(Boolean).join(' + ')}
             </p>
             <label className="field">
               <span>Display name</span>
@@ -122,10 +130,15 @@ export function Settings({ settings, user, onChange, onReset, onUserUpdated, onL
           </>
         ) : (
           <>
-            <p className="muted">Sign in to save your scores, achievements and settings to your account.</p>
-            <button type="button" className="btn btn--primary account-logout" onClick={onLogin}>
-              Log in / Sign up
-            </button>
+            <p className="muted">
+              You are playing as a guest; your progress is saved on this device.
+              {canLogin && ' Log in to save your scores, achievements and settings to your account.'}
+            </p>
+            {canLogin && (
+              <button type="button" className="btn btn--ghost account-logout" onClick={onLogin}>
+                {onCrazyGames ? 'Login with CrazyGames' : 'Log in / Sign up'}
+              </button>
+            )}
           </>
         )}
       </section>
@@ -177,17 +190,19 @@ export function Settings({ settings, user, onChange, onReset, onUserUpdated, onL
         <p className="muted">{DIFFICULTY_HINTS[settings.difficulty]} The Daily Challenge always uses Medium.</p>
       </section>
 
-      {user && (
-        <section className="card card--danger">
-          <h2>Reset progress</h2>
-          <p className="muted">Clears your best score, statistics, achievements, daily records and game history. Your account and settings are kept.</p>
-          {resetDone && <p className="success-text" role="status">Progress has been reset.</p>}
-          {resetError && <p className="form-error" role="alert">{resetError}</p>}
-          <button type="button" className="btn btn--danger" onClick={() => setConfirmReset(true)}>
-            <RotateCcw size={18} aria-hidden="true" /> Reset game progress
-          </button>
-        </section>
-      )}
+      <section className="card card--danger">
+        <h2>Reset progress</h2>
+        <p className="muted">
+          {user
+            ? 'Clears your best score, statistics, achievements, daily records and game history. Your account and settings are kept.'
+            : 'Clears your best score, statistics, achievements and daily records on this device. Your settings are kept.'}
+        </p>
+        {resetDone && <p className="success-text" role="status">Progress has been reset.</p>}
+        {resetError && <p className="form-error" role="alert">{resetError}</p>}
+        <button type="button" className="btn btn--danger" onClick={() => setConfirmReset(true)}>
+          <RotateCcw size={18} aria-hidden="true" /> Reset game progress
+        </button>
+      </section>
 
       <Modal
         open={confirmReset}

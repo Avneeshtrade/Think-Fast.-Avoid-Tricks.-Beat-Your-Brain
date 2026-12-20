@@ -189,3 +189,39 @@ The schema is in `server/src/db/migrations/`. Tables:
 3. `cd server && npm start`. Put it behind HTTPS: the refresh cookie is `Secure` in production.
 
 LocalStorage keeps a cached copy of settings and stats (`dtby_settings`, `dtby_player_stats` and so on), so the home screen loads instantly. The backend is the source of truth.
+
+---
+
+## Publishing on CrazyGames
+
+The game has a dedicated **CrazyGames build** that follows the CrazyGames account-integration rules:
+
+| CrazyGames rule | How the game handles it |
+|---|---|
+| Guests can play | Anyone can start a round without logging in. Guest progress (best score, stats, achievements, daily record) is saved on the device. |
+| No standalone username/avatar | Name and avatar come from the CrazyGames account and are refreshed on every login. No name editing in the CrazyGames build. |
+| No extra login flows | Email/password and Google sign-in are not shown. The only login is **Login with CrazyGames**: a small button in the top-right corner that opens the SDK's auth prompt. It never opens by itself and never blocks play. |
+| No in-game logout | No logout button in the CrazyGames build. Logging out on CrazyGames reloads the page. |
+| Check the current user at every start | On every load the game calls `getUserToken()`. The server verifies the token (RS256, CrazyGames public key, `gameId` check) and finds or creates the account by the unique CrazyGames `userId`. |
+| Detect login during play | An auth listener switches a guest to their account right away. A round started as a guest and finished after logging in is saved to the account. |
+| Shared devices | No refresh cookie for CrazyGames sessions, and guest progress is stored apart from account data, so people sharing a device never see each other's progress. |
+| Progress save | Logged-in players: your backend, linked to the CrazyGames userId. Guests: local storage. |
+
+It also calls the SDK's `loadingStart/loadingStop` and `gameplayStart/gameplayStop` events.
+
+### Steps
+
+1. **Server** (your already-deployed backend): update the code and restart it. Migration `003_crazygames_and_guests.sql` runs automatically on start (unless `DB_AUTO_SETUP=false`; then run `npm run db:migrate`). Add to `server/.env`:
+   ```
+   CRAZYGAMES_GAME_ID=<your CrazyGames game id>
+   ALLOW_GUEST_PLAY=true
+   ALLOW_CRAZYGAMES_ORIGINS=true
+   ```
+   `ALLOW_CRAZYGAMES_ORIGINS` lets the game files hosted on `*.crazygames.com` call your API.
+2. **Frontend**: in `.env.crazygames`, set `VITE_API_URL` to your server's public URL (https).
+3. Build: `npm run build:crazygames` → output in `dist-crazygames/`.
+4. Zip the **contents** of `dist-crazygames/` (with `index.html` at the top level) and upload it in the CrazyGames developer portal. Test it there with their preview/QA tool: logged out, logging in mid-game, and a second account.
+
+`npm run build` still produces your normal website with email/password and Google login. Guests can now play there too (set `ALLOW_GUEST_PLAY=false` on the server to require login again).
+
+**Local testing:** on `localhost` the SDK returns a demo token that cannot be verified. To test the login flow locally, set `CRAZYGAMES_INSECURE_DEV_TOKENS=true` in a *development* server's `.env` (it is ignored in production), and run `npx vite --mode crazygames`.

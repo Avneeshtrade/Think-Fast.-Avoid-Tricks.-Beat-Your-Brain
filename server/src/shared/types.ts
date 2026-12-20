@@ -233,11 +233,13 @@ export type UserRole = 'player' | 'admin';
 export interface PublicUser {
   id: string;
   role: UserRole;
-  email: string;
+  /** null for accounts created through CrazyGames. */
+  email: string | null;
   displayName: string;
   avatarUrl: string | null;
   hasPassword: boolean;
   hasGoogle: boolean;
+  hasCrazyGames: boolean;
   createdAt: string;
 }
 
@@ -250,6 +252,8 @@ export interface AuthResponse {
 
 export interface AuthConfig {
   googleClientId: string | null;
+  /** True when players can play without logging in. */
+  allowGuestPlay: boolean;
 }
 
 export interface Profile {
@@ -266,7 +270,8 @@ export interface GameCompletion {
   newAchievements: AchievementId[];
   previousBest: number;
   isNewBest: boolean;
-  profile: Profile;
+  /** null when a guest (not logged in) finished the round: guest progress is kept on the device. */
+  profile: Profile | null;
 }
 
 export interface LeaderboardEntry {

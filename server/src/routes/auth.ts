@@ -6,6 +6,7 @@ import {
   applyAdminEmails,
   cleanDisplayName,
   createPasswordUser,
+  findOrCreateCrazyGamesUser,
   findOrCreateGoogleUser,
   findUserByEmail,
   findUserById,
@@ -23,12 +24,13 @@ const CSRF_HEADER = 'x-requested-with';
  *  POST /signup   email + password account
  *  POST /login    email + password
  *  POST /google   Google ID token from "Sign in with Google"
+ *  POST /crazygames  CrazyGames SDK user token (getUserToken) → session for that CrazyGames account
  *  POST /refresh  new access token from the httpOnly refresh cookie (rotates it)
  *  POST /logout   revokes the refresh token
  *  GET  /config   public settings for the login screen
  */
 export async function authRoutes(app: FastifyInstance): Promise<void> {
-  const { config, db, tokens, verifyGoogle } = app.deps;
+  const { config, db, tokens, verifyGoogle, verifyCrazyGames } = app.deps;
   const authRateLimit = { config: { rateLimit: { max: config.authRateLimitPerMinute, timeWindow: '1 minute' } } };
 
   const setRefreshCookie = (reply: FastifyReply, token: string, expiresAt: Date): void => {
@@ -54,11 +56,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const user = await applyAdminEmails(db, signedIn, config.adminEmails);
     const refresh = await tokens.issueRefreshToken(db, user.id, request.headers['user-agent']);
     setRefreshCookie(reply, refresh.token, refresh.expiresAt);
-    const accessToken = await tokens.signAccessToken({ sub: user.id, email: user.email, name: user.display_name });
+    const accessToken = await tokens.signAccessToken({ sub: user.id, email: user.email ?? '', name: user.display_name });
     return { accessToken, expiresIn: tokens.accessTtlSeconds, user: toPublicUser(user) };
   };
 
-  app.get('/config', async (): Promise<AuthConfig> => ({ googleClientId: config.googleClientId }));
+  app.get('/config', async (): Promise<AuthConfig> => ({ googleClientId: config.googleClientId, allowGuestPlay: config.allowGuestPlay }));
 
   app.post<{ Body: { email: string; password: string; displayName: string } }>(
     '/signup',
@@ -139,6 +141,33 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  /**
+   * CrazyGames: the client sends the token from SDK.user.getUserToken() at every game start
+   * (and again when it expires). The account is found or created from the CrazyGames userId.
+   * No refresh cookie is issued: the CrazyGames SDK is the source of truth for who is logged in,
+   * which also covers several people sharing one device.
+   */
+  app.post<{ Body: { token: string } }>(
+    '/crazygames',
+    {
+      config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['token'],
+          additionalProperties: false,
+          properties: { token: { type: 'string', minLength: 20, maxLength: 8192 } },
+        },
+      },
+    },
+    async (request): Promise<AuthResponse> => {
+      const profile = await verifyCrazyGames(request.body.token);
+      const { user } = await withTransaction(db, (client) => findOrCreateCrazyGamesUser(client, profile));
+      const accessToken = await tokens.signAccessToken({ sub: user.id, email: '', name: user.display_name });
+      return { accessToken, expiresIn: tokens.accessTtlSeconds, user: toPublicUser(user) };
+    },
+  );
+
   app.post('/refresh', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply): Promise<AuthResponse> => {
     requireCsrfHeader(request);
     const token = request.cookies[REFRESH_COOKIE];
@@ -155,7 +184,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw unauthorized('Account not found.');
     }
     setRefreshCookie(reply, rotated.token, rotated.expiresAt);
-    const accessToken = await tokens.signAccessToken({ sub: user.id, email: user.email, name: user.display_name });
+    const accessToken = await tokens.signAccessToken({ sub: user.id, email: user.email ?? '', name: user.display_name });
     return { accessToken, expiresIn: tokens.accessTtlSeconds, user: toPublicUser(user) };
   });
 

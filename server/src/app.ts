@@ -10,6 +10,7 @@ import type { Db } from './db/pool';
 import { HttpError, unauthorized } from './errors';
 import { TokenService } from './auth/tokens';
 import { createGoogleVerifier, type GoogleVerifier } from './auth/google';
+import { createCrazyGamesVerifier, type CrazyGamesVerifier } from './auth/crazygames';
 import { QuestionService } from './services/questionService';
 import { GameService } from './services/gameService';
 import { authRoutes } from './routes/auth';
@@ -29,6 +30,8 @@ declare module 'fastify' {
     deps: AppDeps;
     authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
     optionalAuth: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** Logged-in user, or a guest (userId null) when guest play is on. A bad token is still a 401. */
+    authenticateOrGuest: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 }
 
@@ -40,6 +43,7 @@ export interface AppDeps {
   games: GameService;
   adminQuestions: AdminQuestionService;
   verifyGoogle: GoogleVerifier;
+  verifyCrazyGames: CrazyGamesVerifier;
 }
 
 export interface BuildAppOptions {
@@ -47,12 +51,14 @@ export interface BuildAppOptions {
   db: Db;
   /** Override Google verification (used by tests). */
   verifyGoogle?: GoogleVerifier;
+  /** Override CrazyGames token verification (used by tests). */
+  verifyCrazyGames?: CrazyGamesVerifier;
   /** Override the Gemini client (used by tests). null disables AI generation. */
   questionGenerator?: JsonGenerator | null;
   logger?: boolean;
 }
 
-export async function buildApp({ config, db, verifyGoogle, questionGenerator, logger = true }: BuildAppOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, db, verifyGoogle, verifyCrazyGames, questionGenerator, logger = true }: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger ? { level: config.isProduction ? 'info' : 'debug', redact: ['req.headers.authorization', 'req.headers.cookie'] } : false,
     trustProxy: true,
@@ -70,13 +76,22 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
     games: new GameService(db, questions),
     adminQuestions: new AdminQuestionService(db, questions, generator),
     verifyGoogle: verifyGoogle ?? createGoogleVerifier(config.googleClientId),
+    verifyCrazyGames:
+      verifyCrazyGames ??
+      createCrazyGamesVerifier({
+        gameId: config.crazyGamesGameId,
+        isProduction: config.isProduction,
+        insecureDevTokens: config.crazyGamesInsecureDevTokens,
+      }),
   };
   app.decorate('deps', deps);
   app.decorateRequest('userId', null);
 
   await app.register(cookie);
+  // CrazyGames serves the game files from its own domains, so the API must accept them.
+  const CRAZYGAMES_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*crazygames\.com$/;
   await app.register(cors, {
-    origin: config.corsOrigins,
+    origin: config.allowCrazyGamesOrigins ? [...config.corsOrigins, CRAZYGAMES_ORIGIN] : config.corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
@@ -105,6 +120,18 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
     } catch {
       request.userId = null;
     }
+  });
+
+  app.decorate('authenticateOrGuest', async (request: FastifyRequest) => {
+    const token = readBearer(request);
+    if (!token) {
+      if (!config.allowGuestPlay) throw unauthorized();
+      request.userId = null;
+      return;
+    }
+    // A token that is present but expired must give 401 so the client refreshes it,
+    // instead of silently turning a logged-in player into a guest.
+    request.userId = (await deps.tokens.verifyAccessToken(token)).sub;
   });
 
   // ---- Errors ------------------------------------------------------------------
