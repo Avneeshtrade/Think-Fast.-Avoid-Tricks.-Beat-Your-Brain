@@ -1,0 +1,19 @@
+# Optional: run PostgreSQL in Docker instead of installing it.
+#   docker compose up -d
+# Then use DATABASE_URL=postgres://postgres:postgres@localhost:5432/dtby in server/.env
+services:
+  postgres:
+    image: postgres:17
+    container_name: dtby-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dtby
+    ports:
+      - "5432:5432"
+    volumes:
+      - dtby-pgdata:/var/lib/postgresql/data
+
+volumes:
+  dtby-pgdata:

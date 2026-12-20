@@ -1,0 +1,57 @@
+import type { Category, Difficulty } from './types';
+
+/** Core gameplay rules — the single source of truth for the frontend and the backend. */
+export const GAME_RULES = {
+  questionsPerRound: 10,
+  secondsPerQuestion: 7,
+  pointsCorrect: 100,
+  pointsWrong: 0,
+  pointsTimeout: 0,
+  streakForBonus: 3,
+  streakBonus: 50,
+  /** Delay before automatically moving to the next question (ms). */
+  feedbackDelayMs: 2600,
+  /** A round counts as a "win" at this accuracy (%) or higher. */
+  winAccuracy: 70,
+} as const;
+
+/** How many questions of each difficulty a round contains, per setting. Ordered easy -> hard. */
+export const DIFFICULTY_PLAN: Record<Difficulty, Record<Difficulty, number>> = {
+  easy: { easy: 6, medium: 4, hard: 0 },
+  medium: { easy: 3, medium: 4, hard: 3 },
+  hard: { easy: 0, medium: 3, hard: 7 },
+};
+
+export const DIFFICULTY_ORDER: Difficulty[] = ['easy', 'medium', 'hard'];
+
+export const DIFFICULTIES: readonly Difficulty[] = DIFFICULTY_ORDER;
+
+export const CATEGORIES: readonly Category[] = [
+  'math',
+  'logic',
+  'visual',
+  'memory',
+  'knowledge',
+  'word',
+  'illusion',
+  'unexpected',
+];
+
+export const DAILY_DIFFICULTY: Difficulty = 'medium';
+
+export const CATEGORY_LABELS: Record<Category, string> = {
+  math: 'Mathematical Trick',
+  logic: 'Logical Reasoning',
+  visual: 'Visual Observation',
+  memory: 'Memory Challenge',
+  knowledge: 'General Knowledge',
+  word: 'Word Puzzle',
+  illusion: 'Optical Illusion',
+  unexpected: 'Unexpected Question',
+};
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  easy: 'Easy',
+  medium: 'Medium',
+  hard: 'Hard',
+};

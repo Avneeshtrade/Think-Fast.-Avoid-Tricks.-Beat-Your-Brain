@@ -1,0 +1,138 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { forbidden, badRequest } from '../errors';
+import { findUserById } from '../services/userService';
+import { AI_CATEGORIES, AI_MAX_PER_REQUEST, type ListFilters } from '../services/adminQuestionService';
+import type { AiConfig, Category, Difficulty, GenerateQuestionsRequest, QuestionDraft, QuestionSource } from '../shared/types';
+
+const CATEGORY_ENUM = ['math', 'logic', 'visual', 'memory', 'knowledge', 'word', 'illusion', 'unexpected'];
+const DIFFICULTY_ENUM = ['easy', 'medium', 'hard'];
+
+const draftSchema = {
+  type: 'object',
+  required: ['category', 'difficulty', 'text', 'options', 'correctAnswer', 'explanation'],
+  additionalProperties: false,
+  properties: {
+    category: { type: 'string', enum: CATEGORY_ENUM },
+    difficulty: { type: 'string', enum: DIFFICULTY_ENUM },
+    text: { type: 'string', maxLength: 300 },
+    options: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string', maxLength: 100 } },
+    correctAnswer: { type: 'string', maxLength: 100 },
+    explanation: { type: 'string', maxLength: 400 },
+    memorize: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          required: ['content', 'durationMs'],
+          additionalProperties: false,
+          properties: { content: { type: 'string', maxLength: 100 }, durationMs: { type: 'integer' } },
+        },
+      ],
+    },
+  },
+} as const;
+
+const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 100 } } } as const;
+
+/**
+ * Admin-only endpoints for managing the question bank and generating new
+ * questions with Gemini. The admin role is re-checked in the database on every
+ * request, so revoking a role takes effect immediately.
+ */
+export async function adminRoutes(app: FastifyInstance): Promise<void> {
+  const { db, config, adminQuestions } = app.deps;
+
+  app.addHook('preHandler', app.authenticate);
+  app.addHook('preHandler', async (request: FastifyRequest) => {
+    const user = await findUserById(db, request.userId as string);
+    if (!user || user.role !== 'admin') throw forbidden('Admin access required.');
+  });
+
+  app.get('/ai/config', async (): Promise<AiConfig> => ({
+    enabled: adminQuestions.aiEnabled,
+    models: config.geminiModels,
+    defaultModel: config.geminiDefaultModel,
+    categories: [...AI_CATEGORIES],
+    maxPerRequest: AI_MAX_PER_REQUEST,
+  }));
+
+  app.get('/questions/stats', async () => adminQuestions.stats());
+
+  app.get<{
+    Querystring: { status?: ListFilters['status']; category?: Category; difficulty?: Difficulty; source?: QuestionSource; search?: string; limit?: number; offset?: number };
+  }>(
+    '/questions',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['all', 'active', 'inactive', 'pending'], default: 'all' },
+            category: { type: 'string', enum: CATEGORY_ENUM },
+            difficulty: { type: 'string', enum: DIFFICULTY_ENUM },
+            source: { type: 'string', enum: ['seed', 'ai', 'manual'] },
+            search: { type: 'string', maxLength: 100 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
+            offset: { type: 'integer', minimum: 0, default: 0 },
+          },
+        },
+      },
+    },
+    async (request) => adminQuestions.list({ ...request.query, limit: request.query.limit ?? 25, offset: request.query.offset ?? 0 }),
+  );
+
+  app.post<{ Body: GenerateQuestionsRequest }>(
+    '/questions/generate',
+    {
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['category', 'difficulty', 'count'],
+          additionalProperties: false,
+          properties: {
+            category: { type: 'string', enum: CATEGORY_ENUM },
+            difficulty: { type: 'string', enum: DIFFICULTY_ENUM },
+            count: { type: 'integer', minimum: 1, maximum: AI_MAX_PER_REQUEST },
+            topic: { type: 'string', maxLength: 120 },
+            model: { type: 'string', maxLength: 60 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const model = request.body.model ?? config.geminiDefaultModel;
+      if (!config.geminiModels.includes(model)) throw badRequest(`Model must be one of: ${config.geminiModels.join(', ')}.`);
+      return adminQuestions.generate(request.body, request.userId as string, model);
+    },
+  );
+
+  app.post<{ Body: QuestionDraft }>('/questions', { schema: { body: draftSchema } }, async (request, reply) => {
+    reply.status(201);
+    return adminQuestions.create(request.body, request.userId as string);
+  });
+
+  app.put<{ Params: { id: string }; Body: QuestionDraft }>('/questions/:id', { schema: { params: idParams, body: draftSchema } }, async (request) =>
+    adminQuestions.update(request.params.id, request.body),
+  );
+
+  app.post<{ Params: { id: string } }>('/questions/:id/approve', { schema: { params: idParams } }, async (request) =>
+    adminQuestions.approve(request.params.id),
+  );
+
+  app.post<{ Params: { id: string }; Body: { active: boolean } }>(
+    '/questions/:id/active',
+    {
+      schema: {
+        params: idParams,
+        body: { type: 'object', required: ['active'], additionalProperties: false, properties: { active: { type: 'boolean' } } },
+      },
+    },
+    async (request) => adminQuestions.setActive(request.params.id, request.body.active),
+  );
+
+  app.delete<{ Params: { id: string } }>('/questions/:id', { schema: { params: idParams } }, async (request, reply) => {
+    await adminQuestions.remove(request.params.id);
+    return reply.status(204).send();
+  });
+}

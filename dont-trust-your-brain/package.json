@@ -1,0 +1,33 @@
+{
+  "name": "dont-trust-your-brain",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Don't Trust Your Brain \u2014 brain-teaser game. React + TypeScript + Vite + Phaser 3 frontend with a Node.js + PostgreSQL backend in /server.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "server": "npm --prefix ../server run dev",
+    "server:install": "npm --prefix ../server install"
+  },
+  "dependencies": {
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "lucide-react": "^1.94.0",
+    "phaser": "^3.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
