@@ -98,7 +98,9 @@ export default function App() {
 
   const handleStart = useCallback(
     async (mode: GameMode) => {
-      if (auth.status === 'loading') return;
+      // Guests may start while sign-in is still being checked; a login that lands
+      // mid-round is handled (the round is saved to the account when it ends).
+      if (auth.status === 'loading' && !auth.allowGuestPlay) return;
       if (auth.status !== 'authenticated' && !auth.allowGuestPlay) {
         navigate('auth');
         return;

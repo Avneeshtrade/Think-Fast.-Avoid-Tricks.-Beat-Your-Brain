@@ -46,6 +46,29 @@ declare global {
 
 let sdkPromise: Promise<CrazyGamesSdk | null> | null = null;
 
+/** The SDK must never block the game: every call gives up after a few seconds. */
+const SDK_TIMEOUT_MS = 6000;
+function withTimeout<T>(promise: Promise<T>, fallback: T, ms = SDK_TIMEOUT_MS): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        window.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
+/** True only when the game really runs on CrazyGames (or the SDK's localhost test mode). */
+function accountsUsable(sdk: CrazyGamesSdk | null): sdk is CrazyGamesSdk {
+  return Boolean(sdk && sdk.environment !== 'disabled' && sdk.user.isUserAccountAvailable);
+}
+
 function loadScript(): Promise<void> {
   return new Promise((resolve, reject) => {
     if (window.CrazyGames?.SDK) return resolve();
@@ -61,18 +84,21 @@ function loadScript(): Promise<void> {
 /** Loads and initializes the SDK once. Resolves null outside the CrazyGames build or if it fails. */
 export function getSdk(): Promise<CrazyGamesSdk | null> {
   if (!IS_CRAZYGAMES) return Promise.resolve(null);
-  sdkPromise ??= (async () => {
-    try {
-      await loadScript();
-      const sdk = window.CrazyGames?.SDK;
-      if (!sdk) return null;
-      await sdk.init();
-      return sdk;
-    } catch (error) {
-      console.warn('[crazygames] SDK unavailable:', error);
-      return null;
-    }
-  })();
+  sdkPromise ??= withTimeout(
+    (async () => {
+      try {
+        await loadScript();
+        const sdk = window.CrazyGames?.SDK;
+        if (!sdk) return null;
+        await sdk.init();
+        return sdk;
+      } catch (error) {
+        console.warn('[crazygames] SDK unavailable:', error);
+        return null;
+      }
+    })(),
+    null,
+  );
   return sdkPromise;
 }
 
@@ -83,8 +109,7 @@ function errorCode(error: unknown): string | null {
 
 /** True when the player can log in with CrazyGames here (false on some partner sites). */
 export async function isAccountAvailable(): Promise<boolean> {
-  const sdk = await getSdk();
-  return Boolean(sdk?.user.isUserAccountAvailable);
+  return accountsUsable(await getSdk());
 }
 
 /**
@@ -93,9 +118,9 @@ export async function isAccountAvailable(): Promise<boolean> {
  */
 export async function getUserToken(): Promise<string | null> {
   const sdk = await getSdk();
-  if (!sdk || !sdk.user.isUserAccountAvailable) return null;
+  if (!accountsUsable(sdk)) return null;
   try {
-    return await sdk.user.getUserToken();
+    return await withTimeout(sdk.user.getUserToken(), null);
   } catch (error) {
     if (errorCode(error) !== 'userNotAuthenticated') console.warn('[crazygames] getUserToken failed:', error);
     return null;
@@ -105,8 +130,9 @@ export async function getUserToken(): Promise<string | null> {
 /** Opens the CrazyGames login prompt. Only call this from a player's click, never automatically. */
 export async function showAuthPrompt(): Promise<boolean> {
   const sdk = await getSdk();
-  if (!sdk) return false;
+  if (!accountsUsable(sdk)) return false;
   try {
+    // No time limit here: the player may take a while to log in.
     return (await sdk.user.showAuthPrompt()) !== null;
   } catch (error) {
     // userCancelled is a normal outcome.

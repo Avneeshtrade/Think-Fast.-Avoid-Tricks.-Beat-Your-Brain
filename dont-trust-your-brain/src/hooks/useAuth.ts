@@ -37,7 +37,8 @@ export function useAuth(): AuthController {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [serverUnavailable, setServerUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [allowGuestPlay, setAllowGuestPlay] = useState(crazygames.IS_CRAZYGAMES);
+  // Guests can play unless the server says otherwise (ALLOW_GUEST_PLAY=false), even if it cannot be reached.
+  const [allowGuestPlay, setAllowGuestPlay] = useState(true);
   const [crazyGamesLoginAvailable, setCrazyGamesLoginAvailable] = useState(false);
   const statusRef = useRef<AuthStatus>('loading');
   statusRef.current = status;
