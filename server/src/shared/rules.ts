@@ -7,7 +7,7 @@ import type { Category, Difficulty } from './types';
 /** Core gameplay rules — the single source of truth for the frontend and the backend. */
 export const GAME_RULES = {
   questionsPerRound: 10,
-  secondsPerQuestion: 7,
+  secondsPerQuestion: 15,
   pointsCorrect: 100,
   pointsWrong: 0,
   pointsTimeout: 0,
