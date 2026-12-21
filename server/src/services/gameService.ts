@@ -64,13 +64,21 @@ export function resolveDailyDateKey(clientDateKey: string | undefined, now = new
   return clientDateKey;
 }
 
+/** Round timing from the server's environment (QUESTION_SECONDS, MEMORIZE_SECONDS). */
+export interface GameTiming {
+  questionSeconds: number;
+  memorizeSeconds: number;
+}
+
 export class GameService {
   private readonly db: Db;
   private readonly questions: QuestionService;
+  private readonly timing: GameTiming;
 
-  constructor(db: Db, questions: QuestionService) {
+  constructor(db: Db, questions: QuestionService, timing: GameTiming = { questionSeconds: GAME_RULES.secondsPerQuestion, memorizeSeconds: 5 }) {
     this.db = db;
     this.questions = questions;
+    this.timing = timing;
   }
 
   /** Picks the round's questions on the server and stores the session. Answers are never sent. */
@@ -111,8 +119,12 @@ export class GameService {
       mode: input.mode,
       difficulty,
       dateKey,
-      secondsPerQuestion: GAME_RULES.secondsPerQuestion,
-      questions: selected.map(toPublicQuestion),
+      secondsPerQuestion: this.timing.questionSeconds,
+      // Every memory question uses the same memorize time (MEMORIZE_SECONDS), whatever is stored per question.
+      questions: selected.map((question) => {
+        const pub = toPublicQuestion(question);
+        return pub.memorize ? { ...pub, memorize: { ...pub.memorize, durationMs: Math.round(this.timing.memorizeSeconds * 1000) } } : pub;
+      }),
     };
   }
 
@@ -140,7 +152,7 @@ export class GameService {
       const isCorrect = !timedOut && submission.selected === question.correctAnswer;
       const outcome: AnswerOutcome = timedOut ? 'timeout' : isCorrect ? 'correct' : 'wrong';
       const scored = scoreAnswer(session.streak, outcome);
-      const maxMs = GAME_RULES.secondsPerQuestion * 1000;
+      const maxMs = this.timing.questionSeconds * 1000;
       const responseTimeMs =
         timedOut || submission.responseTimeMs === null ? null : Math.min(Math.max(Math.round(submission.responseTimeMs), 0), maxMs);
 

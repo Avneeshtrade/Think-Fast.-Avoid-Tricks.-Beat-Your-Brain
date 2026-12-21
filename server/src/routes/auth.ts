@@ -58,7 +58,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { accessToken, expiresIn: tokens.accessTtlSeconds, user: toPublicUser(user) };
   };
 
-  app.get('/config', async (): Promise<AuthConfig> => ({ googleClientId: config.googleClientId }));
+  app.get('/config', async (): Promise<AuthConfig> => ({
+    googleClientId: config.googleClientId,
+    allowGuestPlay: config.allowGuestPlay,
+    secondsPerQuestion: config.questionSeconds,
+    memorizeSeconds: config.memorizeSeconds,
+  }));
 
   app.post<{ Body: { email: string; password: string; displayName: string } }>(
     '/signup',
