@@ -54,18 +54,10 @@ export interface AppConfig {
   refreshTokenTtlDays: number;
   corsOrigins: string[];
   googleClientId: string | null;
-  /** CrazyGames game id; tokens from the CrazyGames SDK must carry this gameId. */
-  crazyGamesGameId: string | null;
-  /** Development only: accept unverified CrazyGames tokens (e.g. the SDK's localhost demo token). */
-  crazyGamesInsecureDevTokens: boolean;
   /** Seconds a player has to answer each question (QUESTION_SECONDS). */
   questionSeconds: number;
   /** Seconds the "Memorize!" screen of every memory question is shown (MEMORIZE_SECONDS). */
   memorizeSeconds: number;
-  /** Let players who are not logged in play (their progress stays on their device). */
-  allowGuestPlay: boolean;
-  /** Allow browser calls from CrazyGames-hosted game files (https://*.crazygames.com). */
-  allowCrazyGamesOrigins: boolean;
   serveFrontend: boolean;
   /** Max login/signup attempts per IP per minute. */
   authRateLimitPerMinute: number;
@@ -103,12 +95,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       .map((origin) => origin.trim())
       .filter(Boolean),
     googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
-    crazyGamesGameId: process.env.CRAZYGAMES_GAME_ID?.trim() || null,
-    crazyGamesInsecureDevTokens: !isProduction && process.env.CRAZYGAMES_INSECURE_DEV_TOKENS === 'true',
-    allowGuestPlay: process.env.ALLOW_GUEST_PLAY !== 'false',
     questionSeconds: numberFromEnv('QUESTION_SECONDS', GAME_RULES.secondsPerQuestion, 3, 120),
     memorizeSeconds: numberFromEnv('MEMORIZE_SECONDS', 5, 1, 30),
-    allowCrazyGamesOrigins: process.env.ALLOW_CRAZYGAMES_ORIGINS !== 'false',
     serveFrontend: process.env.SERVE_FRONTEND === 'true',
     authRateLimitPerMinute: intFromEnv('AUTH_RATE_LIMIT_PER_MINUTE', 10),
     adminEmails: (process.env.ADMIN_EMAILS ?? '')

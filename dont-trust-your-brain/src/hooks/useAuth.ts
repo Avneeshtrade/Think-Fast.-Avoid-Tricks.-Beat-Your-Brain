@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PublicUser } from '../game/types/game.types';
-import { api, onAuthLost, refreshSession, setAccessToken, setReauthenticator } from '../services/apiClient';
-import * as crazygames from '../platform/crazygames';
+import { api, onAuthLost, refreshSession, setAccessToken } from '../services/apiClient';
 import { GAME_RULES } from '../game/config/gameConfig';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
@@ -10,16 +9,8 @@ export interface AuthController {
   status: AuthStatus;
   user: PublicUser | null;
   googleClientId: string | null;
-  /** 'crazygames' in the CrazyGames build: identity comes only from the CrazyGames account. */
-  platform: 'crazygames' | 'web';
-  /** Players who are not logged in can play (always true on CrazyGames). */
-  allowGuestPlay: boolean;
   /** Answer time per question, from the server (QUESTION_SECONDS). */
   secondsPerQuestion: number;
-  /** CrazyGames build: the "Login with CrazyGames" button can be shown. */
-  crazyGamesLoginAvailable: boolean;
-  /** Opens the CrazyGames login prompt (CrazyGames build, from a click only). */
-  loginWithCrazyGames: () => Promise<void>;
   /** True when the server could not be reached while restoring the session. */
   serverUnavailable: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -40,90 +31,8 @@ export function useAuth(): AuthController {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [serverUnavailable, setServerUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // Guests can play unless the server says otherwise (ALLOW_GUEST_PLAY=false), even if it cannot be reached.
-  const [allowGuestPlay, setAllowGuestPlay] = useState(true);
   const [secondsPerQuestion, setSecondsPerQuestion] = useState<number>(GAME_RULES.secondsPerQuestion);
-  const [crazyGamesLoginAvailable, setCrazyGamesLoginAvailable] = useState(false);
-  const statusRef = useRef<AuthStatus>('loading');
-  statusRef.current = status;
-  const syncPending = useRef(false);
 
-  /** Re-reads the CrazyGames account (after a login during play). Deduplicated. */
-  const resyncCrazyGames = useCallback(() => {
-    if (syncPending.current) return;
-    syncPending.current = true;
-    setAttempt((n) => n + 1);
-  }, []);
-
-  // ---- CrazyGames build ------------------------------------------------------
-  // At every game start, ask the SDK who is logged in right now and exchange that
-  // token for the linked game account. Guests (userNotAuthenticated) play without an account.
-  useEffect(() => {
-    if (!crazygames.IS_CRAZYGAMES) return undefined;
-    let cancelled = false;
-    if (statusRef.current !== 'authenticated') setStatus('loading');
-    setReauthenticator(async () => {
-      const token = await crazygames.getUserToken();
-      if (!token) return null;
-      try {
-        return await api.crazygames(token);
-      } catch {
-        return null;
-      }
-    });
-    (async () => {
-      const [available, config, token] = await Promise.all([
-        crazygames.isAccountAvailable(),
-        api.authConfig().catch(() => null),
-        crazygames.getUserToken(),
-      ]);
-      if (cancelled) return;
-      setCrazyGamesLoginAvailable(available);
-      setAllowGuestPlay(true);
-      if (config?.secondsPerQuestion) setSecondsPerQuestion(config.secondsPerQuestion);
-      setServerUnavailable(config === null);
-      if (!token) {
-        setAccessToken(null);
-        setUserState(null);
-        setStatus('anonymous');
-        return;
-      }
-      try {
-        const auth = await api.crazygames(token);
-        if (cancelled) return;
-        setUserState(auth.user);
-        setStatus('authenticated');
-      } catch {
-        if (cancelled) return;
-        // Server unreachable or token rejected: still let them play as a guest.
-        setServerUnavailable(true);
-        setAccessToken(null);
-        setUserState(null);
-        setStatus('anonymous');
-      }
-    })().finally(() => {
-      syncPending.current = false;
-      crazygames.loadingStop();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
-  // A guest who logs in on CrazyGames while playing: switch to their account.
-  // (Logging out on CrazyGames reloads the whole page, so nothing is needed for that.)
-  useEffect(() => {
-    if (!crazygames.IS_CRAZYGAMES) return undefined;
-    return crazygames.onAuthChange((cgUser) => {
-      if (cgUser && statusRef.current !== 'authenticated') resyncCrazyGames();
-    });
-  }, [resyncCrazyGames]);
-
-  const loginWithCrazyGames = useCallback(async () => {
-    if (await crazygames.showAuthPrompt()) resyncCrazyGames();
-  }, [resyncCrazyGames]);
-
-  // ---- Own website build ------------------------------------------------------
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
@@ -132,7 +41,6 @@ export function useAuth(): AuthController {
         const [config, session] = await Promise.all([api.authConfig().catch(() => null), refreshSession()]);
         if (cancelled) return;
         setGoogleClientId(config?.googleClientId ?? null);
-        setAllowGuestPlay(config?.allowGuestPlay ?? true);
         if (config?.secondsPerQuestion) setSecondsPerQuestion(config.secondsPerQuestion);
         setServerUnavailable(false);
         if (session) {
@@ -193,38 +101,7 @@ export function useAuth(): AuthController {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   return useMemo(
-    () => ({
-      status,
-      user,
-      googleClientId,
-      platform,
-      allowGuestPlay,
-      secondsPerQuestion,
-      crazyGamesLoginAvailable,
-      loginWithCrazyGames,
-      serverUnavailable,
-      login,
-      signup,
-      loginWithGoogle,
-      logout,
-      setUser: setUserState,
-      retry,
-    }),
-    [
-      status,
-      user,
-      googleClientId,
-      platform,
-      allowGuestPlay,
-      secondsPerQuestion,
-      crazyGamesLoginAvailable,
-      loginWithCrazyGames,
-      serverUnavailable,
-      login,
-      signup,
-      loginWithGoogle,
-      logout,
-      retry,
-    ],
+    () => ({ status, user, googleClientId, secondsPerQuestion, serverUnavailable, login, signup, loginWithGoogle, logout, setUser: setUserState, retry }),
+    [status, user, googleClientId, secondsPerQuestion, serverUnavailable, login, signup, loginWithGoogle, logout, retry],
   );
 }

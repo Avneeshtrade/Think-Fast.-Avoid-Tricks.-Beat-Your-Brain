@@ -250,8 +250,6 @@ export interface AuthResponse {
 
 export interface AuthConfig {
   googleClientId: string | null;
-  /** True when players can play without logging in. */
-  allowGuestPlay: boolean;
   /** Seconds to answer each question (server setting QUESTION_SECONDS). */
   secondsPerQuestion: number;
   /** Seconds the memorize screen is shown (server setting MEMORIZE_SECONDS). */

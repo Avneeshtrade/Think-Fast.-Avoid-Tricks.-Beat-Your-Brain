@@ -60,7 +60,6 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/config', async (): Promise<AuthConfig> => ({
     googleClientId: config.googleClientId,
-    allowGuestPlay: config.allowGuestPlay,
     secondsPerQuestion: config.questionSeconds,
     memorizeSeconds: config.memorizeSeconds,
   }));
