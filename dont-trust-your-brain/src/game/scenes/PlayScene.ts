@@ -217,7 +217,8 @@ export class PlayScene extends Phaser.Scene {
     const question = this.questions[index];
     this.updateHeader(question);
     this.drawTimerBar(1);
-    this.callbacks.onTimerTick(GAME_RULES.secondsPerQuestion, GAME_RULES.secondsPerQuestion);
+    const seconds = this.options.session.secondsPerQuestion;
+    this.callbacks.onTimerTick(seconds, seconds);
 
     if (question.memorize) {
       this.phase = 'memorize';

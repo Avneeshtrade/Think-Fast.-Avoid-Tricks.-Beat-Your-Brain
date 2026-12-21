@@ -31,7 +31,9 @@ const INITIAL_HUD: HudState = {
 /** Gameplay page: React HUD around the Phaser canvas. Default export for React.lazy. */
 export default function Game({ launch, launchKey, submitAnswer, onComplete, onQuit }: GameProps) {
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
-  const [secondsLeft, setSecondsLeft] = useState<number>(GAME_RULES.secondsPerQuestion);
+  // Answer time comes from the server with each round (QUESTION_SECONDS).
+  const totalSeconds = launch.session.secondsPerQuestion;
+  const [secondsLeft, setSecondsLeft] = useState<number>(totalSeconds);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -40,9 +42,9 @@ export default function Game({ launch, launchKey, submitAnswer, onComplete, onQu
   // Reset the HUD whenever a new round starts.
   useEffect(() => {
     setHud(INITIAL_HUD);
-    setSecondsLeft(GAME_RULES.secondsPerQuestion);
+    setSecondsLeft(totalSeconds);
     setError(null);
-  }, [launchKey]);
+  }, [launchKey, totalSeconds]);
 
   // Escape opens the quit dialog (the dialog itself handles Escape to close).
   useEffect(() => {
@@ -104,7 +106,7 @@ export default function Game({ launch, launchKey, submitAnswer, onComplete, onQu
             <Pause size={20} />
           </button>
           <span className="game-hud__mode">{modeLabel}</span>
-          <Timer secondsLeft={secondsLeft} totalSeconds={GAME_RULES.secondsPerQuestion} active={hud.phase === 'question'} />
+          <Timer secondsLeft={secondsLeft} totalSeconds={totalSeconds} active={hud.phase === 'question'} />
         </div>
         <ScoreBoard
           questionNumber={hud.questionNumber}

@@ -193,7 +193,7 @@ export default function App() {
       );
       break;
     case 'how-to-play':
-      content = <HowToPlay onBack={goHome} onStart={() => void handleStart('classic')} />;
+      content = <HowToPlay onBack={goHome} onStart={() => void handleStart('classic')} secondsPerQuestion={auth.secondsPerQuestion} />;
       break;
     case 'admin':
       // Admin-only; the backend re-checks the role on every request.

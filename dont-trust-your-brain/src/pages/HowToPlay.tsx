@@ -3,6 +3,8 @@ import { Header } from '../components/Header';
 import { GAME_RULES } from '../game/config/gameConfig';
 
 interface HowToPlayProps {
+  /** Answer time from the server (QUESTION_SECONDS). */
+  secondsPerQuestion?: number;
   onBack: () => void;
   onStart: () => void;
 }
@@ -18,7 +20,7 @@ const CATEGORIES = [
   { icon: Shuffle, name: 'Unexpected questions', text: 'Read every word — the trick is in the wording.' },
 ];
 
-export function HowToPlay({ onBack, onStart }: HowToPlayProps) {
+export function HowToPlay({ onBack, onStart, secondsPerQuestion = GAME_RULES.secondsPerQuestion }: HowToPlayProps) {
   return (
     <main className="page info-page">
       <Header title="How To Play" subtitle="Learn the rules, then beat your brain" onBack={onBack} />
@@ -27,7 +29,7 @@ export function HowToPlay({ onBack, onStart }: HowToPlayProps) {
         <h2>The rules</h2>
         <ul className="rule-list">
           <li>Each round has <strong>{GAME_RULES.questionsPerRound} questions</strong> that get harder as you go.</li>
-          <li>Every question has <strong>4 options</strong> and a <strong>{GAME_RULES.secondsPerQuestion}-second</strong> countdown.</li>
+          <li>Every question has <strong>4 options</strong> and a <strong>{secondsPerQuestion}-second</strong> countdown.</li>
           <li>Memory questions show something to memorize first — the timer starts after it disappears.</li>
           <li>You get one answer per question. After answering you see the correct answer and a short explanation.</li>
           <li>Run out of time and the question counts as unanswered.</li>

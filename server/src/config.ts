@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { GAME_RULES } from './shared/rules';
 
 /**
  * Configuration from environment variables. A `.env` file in the server folder
@@ -24,6 +25,15 @@ function intFromEnv(name: string, fallback: number): number {
 
 /** Free-tier Gemini text models offered in the admin panel (override with GEMINI_MODELS). */
 const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+
+/** A number (decimals allowed) within [min, max]; empty means the fallback. */
+function numberFromEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) throw new Error(`${name} must be a number from ${min} to ${max}.`);
+  return value;
+}
 
 function geminiModels(): string[] {
   const list = (process.env.GEMINI_MODELS ?? '')
@@ -48,6 +58,10 @@ export interface AppConfig {
   crazyGamesGameId: string | null;
   /** Development only: accept unverified CrazyGames tokens (e.g. the SDK's localhost demo token). */
   crazyGamesInsecureDevTokens: boolean;
+  /** Seconds a player has to answer each question (QUESTION_SECONDS). */
+  questionSeconds: number;
+  /** Seconds the "Memorize!" screen of every memory question is shown (MEMORIZE_SECONDS). */
+  memorizeSeconds: number;
   /** Let players who are not logged in play (their progress stays on their device). */
   allowGuestPlay: boolean;
   /** Allow browser calls from CrazyGames-hosted game files (https://*.crazygames.com). */
@@ -92,6 +106,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     crazyGamesGameId: process.env.CRAZYGAMES_GAME_ID?.trim() || null,
     crazyGamesInsecureDevTokens: !isProduction && process.env.CRAZYGAMES_INSECURE_DEV_TOKENS === 'true',
     allowGuestPlay: process.env.ALLOW_GUEST_PLAY !== 'false',
+    questionSeconds: numberFromEnv('QUESTION_SECONDS', GAME_RULES.secondsPerQuestion, 3, 120),
+    memorizeSeconds: numberFromEnv('MEMORIZE_SECONDS', 5, 1, 30),
     allowCrazyGamesOrigins: process.env.ALLOW_CRAZYGAMES_ORIGINS !== 'false',
     serveFrontend: process.env.SERVE_FRONTEND === 'true',
     authRateLimitPerMinute: intFromEnv('AUTH_RATE_LIMIT_PER_MINUTE', 10),

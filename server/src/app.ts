@@ -73,7 +73,7 @@ export async function buildApp({ config, db, verifyGoogle, verifyCrazyGames, que
     db,
     tokens: new TokenService(config.jwtSecret, config.accessTokenTtlSeconds, config.refreshTokenTtlDays),
     questions,
-    games: new GameService(db, questions),
+    games: new GameService(db, questions, { questionSeconds: config.questionSeconds, memorizeSeconds: config.memorizeSeconds }),
     adminQuestions: new AdminQuestionService(db, questions, generator),
     verifyGoogle: verifyGoogle ?? createGoogleVerifier(config.googleClientId),
     verifyCrazyGames:

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PublicUser } from '../game/types/game.types';
 import { api, onAuthLost, refreshSession, setAccessToken, setReauthenticator } from '../services/apiClient';
 import * as crazygames from '../platform/crazygames';
+import { GAME_RULES } from '../game/config/gameConfig';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
@@ -13,6 +14,8 @@ export interface AuthController {
   platform: 'crazygames' | 'web';
   /** Players who are not logged in can play (always true on CrazyGames). */
   allowGuestPlay: boolean;
+  /** Answer time per question, from the server (QUESTION_SECONDS). */
+  secondsPerQuestion: number;
   /** CrazyGames build: the "Login with CrazyGames" button can be shown. */
   crazyGamesLoginAvailable: boolean;
   /** Opens the CrazyGames login prompt (CrazyGames build, from a click only). */
@@ -39,6 +42,7 @@ export function useAuth(): AuthController {
   const [attempt, setAttempt] = useState(0);
   // Guests can play unless the server says otherwise (ALLOW_GUEST_PLAY=false), even if it cannot be reached.
   const [allowGuestPlay, setAllowGuestPlay] = useState(true);
+  const [secondsPerQuestion, setSecondsPerQuestion] = useState<number>(GAME_RULES.secondsPerQuestion);
   const [crazyGamesLoginAvailable, setCrazyGamesLoginAvailable] = useState(false);
   const statusRef = useRef<AuthStatus>('loading');
   statusRef.current = status;
@@ -76,6 +80,7 @@ export function useAuth(): AuthController {
       if (cancelled) return;
       setCrazyGamesLoginAvailable(available);
       setAllowGuestPlay(true);
+      if (config?.secondsPerQuestion) setSecondsPerQuestion(config.secondsPerQuestion);
       setServerUnavailable(config === null);
       if (!token) {
         setAccessToken(null);
@@ -129,6 +134,7 @@ export function useAuth(): AuthController {
         if (cancelled) return;
         setGoogleClientId(config?.googleClientId ?? null);
         setAllowGuestPlay(config?.allowGuestPlay ?? true);
+        if (config?.secondsPerQuestion) setSecondsPerQuestion(config.secondsPerQuestion);
         setServerUnavailable(false);
         if (session) {
           setUserState(session.user);
@@ -196,6 +202,7 @@ export function useAuth(): AuthController {
       googleClientId,
       platform,
       allowGuestPlay,
+      secondsPerQuestion,
       crazyGamesLoginAvailable,
       loginWithCrazyGames,
       serverUnavailable,
@@ -212,6 +219,7 @@ export function useAuth(): AuthController {
       googleClientId,
       platform,
       allowGuestPlay,
+      secondsPerQuestion,
       crazyGamesLoginAvailable,
       loginWithCrazyGames,
       serverUnavailable,
