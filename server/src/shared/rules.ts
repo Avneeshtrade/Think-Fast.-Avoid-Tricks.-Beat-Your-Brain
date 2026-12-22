@@ -19,6 +19,12 @@ export const GAME_RULES = {
   winAccuracy: 70,
 } as const;
 
+/** Allowed range for the timing an admin can set (seconds). */
+export const TIMING_LIMITS = {
+  questionSeconds: { min: 3, max: 120 },
+  memorizeSeconds: { min: 1, max: 30 },
+} as const;
+
 /** How many questions of each difficulty a round contains, per setting. Ordered easy -> hard. */
 export const DIFFICULTY_PLAN: Record<Difficulty, Record<Difficulty, number>> = {
   easy: { easy: 6, medium: 4, hard: 0 },
@@ -39,6 +45,14 @@ export const CATEGORIES: readonly Category[] = [
   'word',
   'illusion',
   'unexpected',
+  'science',
+  'history',
+  'geography',
+  'sports',
+  'technology',
+  'entertainment',
+  'nature',
+  'food',
 ];
 
 export const DAILY_DIFFICULTY: Difficulty = 'medium';
@@ -52,6 +66,14 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   word: 'Word Puzzle',
   illusion: 'Optical Illusion',
   unexpected: 'Unexpected Question',
+  science: 'Science',
+  history: 'History',
+  geography: 'Geography',
+  sports: 'Sports',
+  technology: 'Technology',
+  entertainment: 'Movies & Music',
+  nature: 'Animals & Nature',
+  food: 'Food & Cooking',
 };
 
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = {

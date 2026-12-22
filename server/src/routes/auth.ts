@@ -28,7 +28,7 @@ const CSRF_HEADER = 'x-requested-with';
  *  GET  /config   public settings for the login screen
  */
 export async function authRoutes(app: FastifyInstance): Promise<void> {
-  const { config, db, tokens, verifyGoogle } = app.deps;
+  const { config, db, tokens, settings, verifyGoogle } = app.deps;
   const authRateLimit = { config: { rateLimit: { max: config.authRateLimitPerMinute, timeWindow: '1 minute' } } };
 
   const setRefreshCookie = (reply: FastifyReply, token: string, expiresAt: Date): void => {
@@ -58,11 +58,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { accessToken, expiresIn: tokens.accessTtlSeconds, user: toPublicUser(user) };
   };
 
-  app.get('/config', async (): Promise<AuthConfig> => ({
-    googleClientId: config.googleClientId,
-    secondsPerQuestion: config.questionSeconds,
-    memorizeSeconds: config.memorizeSeconds,
-  }));
+  app.get('/config', async (): Promise<AuthConfig> => {
+    const timing = await settings.getTiming();
+    return {
+      googleClientId: config.googleClientId,
+      secondsPerQuestion: timing.questionSeconds,
+      memorizeSeconds: timing.memorizeSeconds,
+    };
+  });
 
   app.post<{ Body: { email: string; password: string; displayName: string } }>(
     '/signup',

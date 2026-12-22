@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import type { AnswerSubmission, Difficulty, GameMode } from '../shared/types';
+import { CATEGORIES } from '../shared/rules';
+import type { AnswerSubmission, Category, Difficulty, GameMode } from '../shared/types';
 
 const uuidParams = {
   type: 'object',
@@ -14,13 +15,14 @@ const uuidParams = {
  *  POST /games/:id/complete    finish → result, stats, achievements, best score
  *  POST /games/:id/abandon     quit a round
  *  GET  /games                 recent games
+ *  GET  /games/categories      categories a player can pick
  *  GET  /games/:id             full result of a finished game (for review)
  */
 export async function gameRoutes(app: FastifyInstance): Promise<void> {
   const { games } = app.deps;
   app.addHook('preHandler', app.authenticate);
 
-  app.post<{ Body: { mode: GameMode; difficulty?: Difficulty; dateKey?: string } }>(
+  app.post<{ Body: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[] } }>(
     '/',
     {
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
@@ -33,6 +35,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
             mode: { type: 'string', enum: ['classic', 'daily'] },
             difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] },
             dateKey: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+            categories: { type: 'array', items: { type: 'string', enum: CATEGORIES }, minItems: 1, maxItems: CATEGORIES.length, uniqueItems: true },
           },
         },
       },
@@ -77,6 +80,8 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     { schema: { querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 } } } } },
     async (request) => ({ games: await games.history(request.userId as string, request.query.limit ?? 20) }),
   );
+
+  app.get('/categories', async () => ({ categories: await games.availableCategories() }));
 
   app.get<{ Params: { id: string } }>('/:id', { schema: { params: uuidParams } }, async (request) =>
     games.getResult(request.userId as string, request.params.id),

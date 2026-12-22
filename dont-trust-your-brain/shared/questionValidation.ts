@@ -1,7 +1,7 @@
 import { CATEGORIES, DIFFICULTIES } from './rules';
 import type { Category, Difficulty, QuestionDraft } from './types';
 
-/** Limits that keep questions readable within the 7-second timer. */
+/** Limits that keep questions readable within the answer time. */
 export const QUESTION_LIMITS = {
   textMin: 5,
   textMax: 160,

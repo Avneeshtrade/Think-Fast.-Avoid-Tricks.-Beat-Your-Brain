@@ -15,7 +15,15 @@ export type Category =
   | 'knowledge'
   | 'word'
   | 'illusion'
-  | 'unexpected';
+  | 'unexpected'
+  | 'science'
+  | 'history'
+  | 'geography'
+  | 'sports'
+  | 'technology'
+  | 'entertainment'
+  | 'nature'
+  | 'food';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
@@ -77,6 +85,8 @@ export interface GameSessionStart {
   mode: GameMode;
   difficulty: Difficulty;
   dateKey: string | null;
+  /** Categories the player picked, or null when the round uses all of them. */
+  categories: Category[] | null;
   secondsPerQuestion: number;
   questions: PublicQuestion[];
 }
@@ -250,9 +260,9 @@ export interface AuthResponse {
 
 export interface AuthConfig {
   googleClientId: string | null;
-  /** Seconds to answer each question (server setting QUESTION_SECONDS). */
+  /** Seconds to answer each question (set by an admin, else QUESTION_SECONDS). */
   secondsPerQuestion: number;
-  /** Seconds the memorize screen is shown (server setting MEMORIZE_SECONDS). */
+  /** Seconds the memorize screen is shown (set by an admin, else MEMORIZE_SECONDS). */
   memorizeSeconds: number;
 }
 
@@ -299,6 +309,14 @@ export interface ApiErrorBody {
 // Admin: question management & AI generation
 // ---------------------------------------------------------------------------
 
+/** Round timing an admin can change while the game is live. */
+export interface GameTiming {
+  /** Seconds to answer each question. */
+  questionSeconds: number;
+  /** Seconds the memorize screen is shown. */
+  memorizeSeconds: number;
+}
+
 export type QuestionSource = 'seed' | 'ai' | 'manual';
 export type ReviewStatus = 'pending' | 'approved';
 
@@ -336,6 +354,8 @@ export interface AdminQuestionStats {
   pending: number;
   bySource: Record<QuestionSource, number>;
   byCategory: Record<Category, number>;
+  /** Active + pending questions per category and difficulty (used to fill gaps with AI). */
+  coverage: Record<Category, Record<Difficulty, number>>;
 }
 
 export interface AiConfig {
@@ -344,6 +364,7 @@ export interface AiConfig {
   defaultModel: string;
   /** Categories the AI can generate (picture-based categories are hand-made). */
   categories: Category[];
+  /** Questions per Gemini request; larger runs are split into batches. */
   maxPerRequest: number;
 }
 

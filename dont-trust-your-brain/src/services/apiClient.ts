@@ -16,6 +16,7 @@ import type {
   QuestionDraft,
   QuestionSource,
   GameMode,
+  GameTiming,
   GameSessionStart,
   LeaderboardResponse,
   Profile,
@@ -33,6 +34,8 @@ import type {
 
 const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')}/api`;
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Gemini can take a while; the server itself gives up after 60 seconds. */
+const AI_TIMEOUT_MS = 70_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -73,11 +76,12 @@ interface RequestOptions {
   /** Attach the access token and retry once after refreshing on 401. */
   auth?: boolean;
   headers?: Record<string, string>;
+  timeoutMs?: number;
 }
 
 async function rawFetch(path: string, options: RequestOptions): Promise<Response> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -178,8 +182,11 @@ export const api = {
   resetProgress: () => request<Profile>('/me/progress', { method: 'DELETE', auth: true }),
 
   // ---- Games ----
-  startGame: (mode: GameMode, difficulty: Difficulty, dateKey: string) =>
-    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey }, auth: true }),
+  /** Categories that have enough questions to play. */
+  categories: async (): Promise<Category[]> => (await request<{ categories: Category[] }>('/games/categories', { auth: true })).categories,
+  /** `categories` limits a classic round to those categories; leave it out for all of them. */
+  startGame: (mode: GameMode, difficulty: Difficulty, dateKey: string, categories?: Category[]) =>
+    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey, categories }, auth: true }),
   submitAnswer: (sessionId: string, submission: AnswerSubmission) =>
     request<AnswerFeedback>(`/games/${sessionId}/answers`, { method: 'POST', body: submission, auth: true }),
   completeGame: (sessionId: string) => request<GameCompletion>(`/games/${sessionId}/complete`, { method: 'POST', auth: true }),
@@ -187,6 +194,8 @@ export const api = {
 
   // ---- Admin (requires the admin role) ----
   admin: {
+    timing: () => request<GameTiming>('/admin/settings', { auth: true }),
+    saveTiming: (timing: GameTiming) => request<GameTiming>('/admin/settings', { method: 'PUT', body: timing, auth: true }),
     aiConfig: () => request<AiConfig>('/admin/ai/config', { auth: true }),
     stats: () => request<AdminQuestionStats>('/admin/questions/stats', { auth: true }),
     list: (filters: { status?: string; category?: Category | ''; source?: QuestionSource | ''; search?: string; limit?: number; offset?: number }) => {
@@ -197,11 +206,14 @@ export const api = {
       return request<AdminQuestionList>(`/admin/questions?${params.toString()}`, { auth: true });
     },
     generate: (body: GenerateQuestionsRequest) =>
-      request<GenerateQuestionsResponse>('/admin/questions/generate', { method: 'POST', body, auth: true }),
+      request<GenerateQuestionsResponse>('/admin/questions/generate', { method: 'POST', body, auth: true, timeoutMs: AI_TIMEOUT_MS }),
     create: (draft: QuestionDraft) => request<AdminQuestion>('/admin/questions', { method: 'POST', body: draft, auth: true }),
     update: (id: string, draft: QuestionDraft) =>
       request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}`, { method: 'PUT', body: draft, auth: true }),
     approve: (id: string) => request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}/approve`, { method: 'POST', auth: true }),
+    /** Publishes every pending draft, or only those of one category. */
+    approveAll: (category?: Category) =>
+      request<{ approved: number }>('/admin/questions/approve-all', { method: 'POST', body: { category }, auth: true }),
     setActive: (id: string, active: boolean) =>
       request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}/active`, { method: 'POST', body: { active }, auth: true }),
     remove: (id: string) => request<void>(`/admin/questions/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true }),

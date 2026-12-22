@@ -1329,6 +1329,129 @@ kbd {
   flex: 1;
 }
 
+/* ---------- Bulk AI generation ---------- */
+
+.admin-generate:not([hidden]) {
+  display: grid;
+  gap: 14px;
+}
+
+.segmented--four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+@media (max-width: 560px) {
+  .segmented--four {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.approve-all {
+  margin-bottom: 14px !important;
+}
+
+.bulk-hint {
+  margin-top: 8px !important;
+  text-align: center;
+}
+
+.bulk-progress progress {
+  width: 100%;
+  height: 10px;
+  margin-bottom: 6px;
+  accent-color: var(--cyan);
+}
+
+/* ---------- Category picker ---------- */
+
+.category-list__intro {
+  margin-bottom: 12px !important;
+}
+
+.category-picker__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+}
+
+.category-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.category-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
+}
+
+.category-option:hover {
+  border-color: var(--cyan);
+}
+
+.category-option > svg {
+  flex-shrink: 0;
+}
+
+.category-option > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+
+.category-option.is-selected {
+  border-color: var(--cyan);
+  background: rgba(34, 211, 238, 0.12);
+  color: var(--text);
+}
+
+.category-option.is-selected > svg {
+  color: var(--cyan);
+}
+
+.category-option__check {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.category-option.is-selected .category-option__check {
+  border-color: var(--cyan);
+  background: var(--cyan);
+  color: var(--bg);
+}
+
+/* One column on phones, so long names are never cut off. */
+@media (max-width: 440px) {
+  .category-picker {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .category-option {
+    min-height: 44px;
+  }
+}
+
 /* ---------- Larger screens ---------- */
 
 @media (min-width: 720px) {

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { CategoryPicker } from './components/CategoryPicker';
 import { useAuth } from './hooks/useAuth';
 import { useGame } from './hooks/useGame';
 import { Admin } from './pages/Admin';
@@ -9,7 +10,7 @@ import { HowToPlay } from './pages/HowToPlay';
 import { Leaderboard } from './pages/Leaderboard';
 import { Result } from './pages/Result';
 import { Settings } from './pages/Settings';
-import type { GameMode } from './game/types/game.types';
+import type { Category, GameMode } from './game/types/game.types';
 import { audioService } from './services/audioService';
 
 // Phaser (~1 MB) is only downloaded when the player first starts a round.
@@ -34,6 +35,7 @@ export default function App() {
   const auth = useAuth();
   const game = useGame(auth.user, auth.status);
   const [page, setPage] = useState<Page>(() => pageFromHash());
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const navigate = useCallback((next: Page, replace = false) => {
     setPage(next);
@@ -44,7 +46,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = (): void => setPage(pageFromHash());
+    const onPop = (): void => {
+      setPickerOpen(false);
+      setPage(pageFromHash());
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -84,15 +89,24 @@ export default function App() {
   const { startGame, completeGame, abandonGame, lastSummary } = game;
 
   const handleStart = useCallback(
-    async (mode: GameMode) => {
+    async (mode: GameMode, categories?: Category[] | null) => {
       if (auth.status !== 'authenticated') {
+        setPickerOpen(false);
         navigate('auth');
         return;
       }
-      if (await startGame(mode)) navigate('game');
+      const started = await startGame(mode, categories);
+      setPickerOpen(false);
+      if (started) navigate('game');
     },
     [auth.status, startGame, navigate],
   );
+
+  /** Classic rounds ask which categories to play first. */
+  const openPicker = useCallback(() => {
+    if (auth.status === 'authenticated') setPickerOpen(true);
+    else navigate('auth');
+  }, [auth.status, navigate]);
 
   const handlePlayAgain = useCallback(async () => {
     if (await startGame(lastSummary?.result.mode ?? 'classic')) navigate('game', true);
@@ -126,7 +140,7 @@ export default function App() {
       settings={game.settings}
       daily={game.daily}
       isDailyCompletedToday={game.isDailyCompletedToday}
-      onStart={() => void handleStart('classic')}
+      onStart={openPicker}
       onDaily={() => void handleStart('daily')}
       onHowToPlay={() => navigate('how-to-play')}
       onSettings={() => navigate('settings')}
@@ -167,11 +181,11 @@ export default function App() {
       );
       break;
     case 'how-to-play':
-      content = <HowToPlay onBack={goHome} onStart={() => void handleStart('classic')} secondsPerQuestion={auth.secondsPerQuestion} />;
+      content = <HowToPlay onBack={goHome} onStart={openPicker} secondsPerQuestion={auth.secondsPerQuestion} />;
       break;
     case 'admin':
       // Admin-only; the backend re-checks the role on every request.
-      content = auth.status === 'loading' ? homePage : auth.user?.role === 'admin' ? <Admin onBack={goHome} /> : homePage;
+      content = auth.status === 'loading' ? homePage : auth.user?.role === 'admin' ? <Admin onBack={goHome} onTimingSaved={(timing) => auth.setSecondsPerQuestion(timing.questionSeconds)} /> : homePage;
       break;
     case 'leaderboard':
       content = <Leaderboard onBack={goHome} />;
@@ -221,6 +235,14 @@ export default function App() {
       <div className="app__content" key={page}>
         {content}
       </div>
+      {pickerOpen && (
+        <CategoryPicker
+          initial={game.categories}
+          starting={game.starting}
+          onStart={(categories) => void handleStart('classic', categories)}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

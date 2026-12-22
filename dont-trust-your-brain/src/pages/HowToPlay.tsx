@@ -3,7 +3,7 @@ import { Header } from '../components/Header';
 import { GAME_RULES } from '../game/config/gameConfig';
 
 interface HowToPlayProps {
-  /** Answer time from the server (QUESTION_SECONDS). */
+  /** Answer time from the server (set on the Admin page). */
   secondsPerQuestion?: number;
   onBack: () => void;
   onStart: () => void;
@@ -49,6 +49,7 @@ export function HowToPlay({ onBack, onStart, secondsPerQuestion = GAME_RULES.sec
 
       <section className="card">
         <h2>Question categories</h2>
+        <p className="muted category-list__intro">Pick one, a few or all of them when you start a game. Themes such as Science, History or Sports join the list as questions are added.</p>
         <ul className="category-list">
           {CATEGORIES.map(({ icon: Icon, name, text }) => (
             <li key={name}>

@@ -9,8 +9,9 @@ export interface AuthController {
   status: AuthStatus;
   user: PublicUser | null;
   googleClientId: string | null;
-  /** Answer time per question, from the server (QUESTION_SECONDS). */
+  /** Answer time per question, from the server (set on the Admin page). */
   secondsPerQuestion: number;
+  setSecondsPerQuestion: (seconds: number) => void;
   /** True when the server could not be reached while restoring the session. */
   serverUnavailable: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -101,7 +102,7 @@ export function useAuth(): AuthController {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   return useMemo(
-    () => ({ status, user, googleClientId, secondsPerQuestion, serverUnavailable, login, signup, loginWithGoogle, logout, setUser: setUserState, retry }),
+    () => ({ status, user, googleClientId, secondsPerQuestion, setSecondsPerQuestion, serverUnavailable, login, signup, loginWithGoogle, logout, setUser: setUserState, retry }),
     [status, user, googleClientId, secondsPerQuestion, serverUnavailable, login, signup, loginWithGoogle, logout, retry],
   );
 }

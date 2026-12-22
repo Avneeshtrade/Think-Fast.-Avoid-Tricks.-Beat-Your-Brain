@@ -53,9 +53,13 @@ export class QuestionManager {
       }
     }
 
-    // Top up from any difficulty if a pool ran dry (only possible with a tiny custom bank).
+    // Top up if a pool ran dry (happens when the player picks only one or two categories).
+    // Prefer difficulties that belong to this setting, then questions not seen last round.
     if (selected.length < count) {
-      const leftovers = shuffle(this.bank.filter((question) => !usedIds.has(question.id)), this.random);
+      const penalty = (question: Question): number => (plan[question.difficulty] > 0 ? 0 : 2) + (avoid.has(question.id) ? 1 : 0);
+      const leftovers = shuffle(this.bank.filter((question) => !usedIds.has(question.id)), this.random).sort(
+        (a, b) => penalty(a) - penalty(b),
+      );
       for (const question of leftovers) {
         if (selected.length >= count) break;
         usedIds.add(question.id);

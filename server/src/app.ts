@@ -18,6 +18,7 @@ import { gameRoutes } from './routes/games';
 import { leaderboardRoutes } from './routes/leaderboard';
 import { adminRoutes } from './routes/admin';
 import { GeminiClient, type JsonGenerator } from './ai/gemini';
+import { SettingsService } from './services/settingsService';
 import { AdminQuestionService } from './services/adminQuestionService';
 
 declare module 'fastify' {
@@ -37,6 +38,7 @@ export interface AppDeps {
   db: Db;
   tokens: TokenService;
   questions: QuestionService;
+  settings: SettingsService;
   games: GameService;
   adminQuestions: AdminQuestionService;
   verifyGoogle: GoogleVerifier;
@@ -62,13 +64,15 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
   const questions = new QuestionService(db);
   const generator =
     questionGenerator !== undefined ? questionGenerator : config.geminiApiKey ? new GeminiClient(config.geminiApiKey) : null;
+  const settings = new SettingsService(db, { questionSeconds: config.questionSeconds, memorizeSeconds: config.memorizeSeconds });
   const deps: AppDeps = {
     config,
     db,
     tokens: new TokenService(config.jwtSecret, config.accessTokenTtlSeconds, config.refreshTokenTtlDays),
     questions,
-    games: new GameService(db, questions, { questionSeconds: config.questionSeconds, memorizeSeconds: config.memorizeSeconds }),
-    adminQuestions: new AdminQuestionService(db, questions, generator),
+    settings,
+    games: new GameService(db, questions, settings),
+    adminQuestions: new AdminQuestionService(db, questions, generator, settings),
     verifyGoogle: verifyGoogle ?? createGoogleVerifier(config.googleClientId),
   };
   app.decorate('deps', deps);

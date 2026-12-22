@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { forbidden, badRequest } from '../errors';
+import { CATEGORIES, TIMING_LIMITS } from '../shared/rules';
 import { findUserById } from '../services/userService';
 import { AI_CATEGORIES, AI_MAX_PER_REQUEST, type ListFilters } from '../services/adminQuestionService';
-import type { AiConfig, Category, Difficulty, GenerateQuestionsRequest, QuestionDraft, QuestionSource } from '../shared/types';
+import type { AiConfig, Category, Difficulty, GameTiming, GenerateQuestionsRequest, QuestionDraft, QuestionSource } from '../shared/types';
 
-const CATEGORY_ENUM = ['math', 'logic', 'visual', 'memory', 'knowledge', 'word', 'illusion', 'unexpected'];
+const CATEGORY_ENUM = CATEGORIES;
 const DIFFICULTY_ENUM = ['easy', 'medium', 'hard'];
 
 const draftSchema = {
@@ -40,13 +41,34 @@ const idParams = { type: 'object', required: ['id'], properties: { id: { type: '
  * request, so revoking a role takes effect immediately.
  */
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
-  const { db, config, adminQuestions } = app.deps;
+  const { db, config, adminQuestions, settings } = app.deps;
 
   app.addHook('preHandler', app.authenticate);
   app.addHook('preHandler', async (request: FastifyRequest) => {
     const user = await findUserById(db, request.userId as string);
     if (!user || user.role !== 'admin') throw forbidden('Admin access required.');
   });
+
+  // ---- Round timing (applies to rounds started after the change) ----
+  app.get('/settings', async () => settings.getTiming());
+
+  app.put<{ Body: GameTiming }>(
+    '/settings',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['questionSeconds', 'memorizeSeconds'],
+          additionalProperties: false,
+          properties: {
+            questionSeconds: { type: 'number', minimum: TIMING_LIMITS.questionSeconds.min, maximum: TIMING_LIMITS.questionSeconds.max },
+            memorizeSeconds: { type: 'number', minimum: TIMING_LIMITS.memorizeSeconds.min, maximum: TIMING_LIMITS.memorizeSeconds.max },
+          },
+        },
+      },
+    },
+    async (request) => settings.saveTiming(request.body, request.userId as string),
+  );
 
   app.get('/ai/config', async (): Promise<AiConfig> => ({
     enabled: adminQuestions.aiEnabled,
@@ -114,6 +136,16 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   app.put<{ Params: { id: string }; Body: QuestionDraft }>('/questions/:id', { schema: { params: idParams, body: draftSchema } }, async (request) =>
     adminQuestions.update(request.params.id, request.body),
+  );
+
+  app.post<{ Body: { category?: Category } }>(
+    '/questions/approve-all',
+    {
+      schema: {
+        body: { type: 'object', additionalProperties: false, properties: { category: { type: 'string', enum: CATEGORY_ENUM } } },
+      },
+    },
+    async (request) => ({ approved: await adminQuestions.approveAll(request.body.category) }),
   );
 
   app.post<{ Params: { id: string } }>('/questions/:id/approve', { schema: { params: idParams } }, async (request) =>

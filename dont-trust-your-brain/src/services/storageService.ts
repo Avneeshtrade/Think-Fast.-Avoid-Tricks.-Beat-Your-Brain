@@ -1,11 +1,13 @@
 import type {
   AchievementId,
+  Category,
   DailyChallengeRecord,
   Difficulty,
   PlayerStats,
   Settings,
   UnlockedAchievements,
 } from '../game/types/game.types';
+import { CATEGORIES } from '../game/config/gameConfig';
 import { isNonNegativeInteger, isRecord } from '../utils/helpers';
 
 /**
@@ -20,6 +22,7 @@ export const STORAGE_KEYS = {
   playerStats: 'dtby_player_stats',
   achievements: 'dtby_achievements',
   settings: 'dtby_settings',
+  categories: 'dtby_categories',
   dailyChallenge: 'dtby_daily_challenge',
 } as const;
 
@@ -133,6 +136,21 @@ export function saveSettings(settings: Settings): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Chosen question categories
+// ---------------------------------------------------------------------------
+
+/** The categories picked for the last classic round. null = all of them. */
+export function loadCategories(): Category[] | null {
+  const data = readJson(STORAGE_KEYS.categories);
+  const saved = Array.isArray(data) ? CATEGORIES.filter((category) => data.includes(category)) : [];
+  return saved.length > 0 ? saved : null;
+}
+
+export function saveCategories(categories: readonly Category[] | null): boolean {
+  return writeJson(STORAGE_KEYS.categories, categories);
+}
+
+// ---------------------------------------------------------------------------
 // Best score
 // ---------------------------------------------------------------------------
 
@@ -217,7 +235,7 @@ export function saveDailyChallenge(record: DailyChallengeRecord): boolean {
 // Reset
 // ---------------------------------------------------------------------------
 
-/** Clears all progress. Settings are kept so the player's preferences survive. */
+/** Clears all progress. Settings and chosen categories are kept so the player's preferences survive. */
 export function resetProgress(): void {
   removeKey(STORAGE_KEYS.bestScore);
   removeKey(STORAGE_KEYS.playerStats);

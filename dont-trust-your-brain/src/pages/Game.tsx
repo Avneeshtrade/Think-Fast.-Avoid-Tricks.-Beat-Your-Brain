@@ -4,7 +4,7 @@ import { GameCanvas } from '../components/GameCanvas';
 import { Modal } from '../components/Modal';
 import { ScoreBoard } from '../components/ScoreBoard';
 import { Timer } from '../components/Timer';
-import { GAME_RULES } from '../game/config/gameConfig';
+import { CATEGORY_LABELS, GAME_RULES } from '../game/config/gameConfig';
 import type { AnswerFeedback, AnswerSubmission, GameCallbacks, GameLaunchOptions, HudState } from '../game/types/game.types';
 import { audioService } from '../services/audioService';
 
@@ -31,7 +31,7 @@ const INITIAL_HUD: HudState = {
 /** Gameplay page: React HUD around the Phaser canvas. Default export for React.lazy. */
 export default function Game({ launch, launchKey, submitAnswer, onComplete, onQuit }: GameProps) {
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
-  // Answer time comes from the server with each round (QUESTION_SECONDS).
+  // Answer time comes from the server with each round (set on the Admin page).
   const totalSeconds = launch.session.secondsPerQuestion;
   const [secondsLeft, setSecondsLeft] = useState<number>(totalSeconds);
   const [confirmQuit, setConfirmQuit] = useState(false);
@@ -90,7 +90,12 @@ export default function Game({ launch, launchKey, submitAnswer, onComplete, onQu
   );
 
   const { session } = launch;
-  const modeLabel = session.mode === 'daily' ? `Daily Challenge • ${session.dateKey ?? ''}` : 'Classic Mode';
+  const classicLabel = !session.categories
+    ? 'Classic Mode'
+    : session.categories.length === 1
+      ? CATEGORY_LABELS[session.categories[0]]
+      : `Classic • ${session.categories.length} categories`;
+  const modeLabel = session.mode === 'daily' ? `Daily Challenge • ${session.dateKey ?? ''}` : classicLabel;
 
   return (
     <main className="page game-page">
