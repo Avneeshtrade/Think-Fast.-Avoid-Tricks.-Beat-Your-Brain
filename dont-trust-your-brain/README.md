@@ -125,11 +125,13 @@ Log out and back in. An **Admin** button then appears on the home screen.
 Models offered by default: `gemini-3.5-flash-lite` (default), `gemini-3.8-flash`, `gemini-3.6-flash` and `gemini-3.1-flash-lite`. The older 2.5 models only work for accounts that used them before. Change the list with `GEMINI_MODEL` and `GEMINI_MODELS`. Free-tier quotas are limited; if you hit one, the Admin page tells you to wait a minute or switch models. On the free tier, Google may use prompts to improve its products. The prompts here only contain quiz topics, never player data.
 
 ### The admin page
-- **Generate**: choose a category, a difficulty, how many questions (1–10), a model, and an optional topic (for example "space" or "cricket"). Gemini returns structured JSON. The server rejects anything invalid (wrong option count, answer not among the options, too long) and any duplicate of an existing question. Valid questions are saved as **pending drafts**.
-- **Review**: edit drafts (text, options, correct answer, explanation, memorize content), then **Approve** to publish or **Delete** to discard. **Pending drafts are never served to players.**
+- **Fill all categories**: one button tops up every Gemini category to the number of questions per difficulty you choose. It paces itself, waits when the Gemini limit is hit, and continues where it stopped if you press it again. Keep the Admin page open while it runs.
+- **Generate**: choose a category, a difficulty, how many questions (up to 1,000 per run, sent to Gemini in batches of 10), a model, and an optional topic (for example "space" or "cricket"). Gemini returns structured JSON. The server rejects anything invalid (wrong option count, answer not among the options, too long) and any duplicate of an existing question. Valid questions are saved as **pending drafts**.
+- **Review**: edit drafts (text, options, correct answer, explanation, memorize content), then **Approve** to publish or **Delete** to discard. **Approve all** publishes every draft at once, or every draft in the chosen category. **Pending drafts are never served to players.**
+- **Settings**: change the seconds to answer a question and the seconds to memorize. Saved in the database and used by every new game at once, with no restart or redeploy. Saved values replace `QUESTION_SECONDS` and `MEMORIZE_SECONDS` from `.env`.
 - **All questions**: search and filter the whole bank, see how often each question was played and how many players got it right, switch questions on or off, edit them, or add one by hand.
 
-AI generation covers the text categories: math, logic, memory, general knowledge, word puzzles and unexpected questions. Visual Observation and Optical Illusion questions are drawn by the game engine, so they are hand-made.
+AI generation covers the text categories: math, logic, memory, general knowledge, word puzzles, unexpected questions, science, history, geography, sports, technology, movies & music, animals & nature, and food & cooking. The last eight start empty. Visual Observation and Optical Illusion questions are drawn by the game engine, so they are hand-made.
 
 Admin edits to starter questions are kept even when the server re-seeds the bank.
 
@@ -137,10 +139,11 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 
 ## Game rules
 
-- 10 questions per round, 4 options each, 7 seconds per question
+- 10 questions per round, 4 options each, 15 seconds per question by default (admins can change it)
 - +100 per correct answer, plus +50 for every 3 correct in a row (a perfect round scores 1,150)
 - Difficulty ramps up within each round (Easy / Medium / Hard setting)
-- **Daily Challenge**: everyone gets the same questions on the same date
+- **Categories**: before a classic round, players choose one, several or all categories. A category is offered once it has 10 active questions. The choice is remembered in the browser
+- **Daily Challenge**: everyone gets the same questions on the same date (category choice does not apply)
 - 7 achievements, lifetime stats, an all-time leaderboard and a daily leaderboard
 - Keyboard: `1–4` / `A–D` to answer, `Enter` to continue, `Esc` to pause
 
@@ -155,12 +158,15 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 | `POST /api/auth/signup` / `login` / `google` | — | Create a session (returns an access token and sets the refresh cookie) |
 | `POST /api/auth/refresh` / `logout` | cookie | Rotate or revoke the session (needs the `X-Requested-With: dtby` header) |
 | `GET /api/me` · `PATCH /api/me` · `PUT /api/me/settings` · `DELETE /api/me/progress` | JWT | Profile, display name, settings, reset progress |
-| `POST /api/games` | JWT | Start a round → 10 questions **without answers** |
+| `GET /api/games/categories` | JWT | Categories players can pick |
+| `POST /api/games` | JWT | Start a round → 10 questions **without answers**. Optional `categories` array limits a classic round |
 | `POST /api/games/:id/answers` | JWT | Submit one answer → verdict, correct answer, explanation, score |
 | `POST /api/games/:id/complete` | JWT | Finish → result, stats, achievements, best score |
 | `POST /api/games/:id/abandon` · `GET /api/games` · `GET /api/games/:id` | JWT | Quit a round, game history, game review |
 | `GET /api/leaderboard?scope=all\|daily` | optional | Top 20, plus your own rank when signed in |
+| `GET/PUT /api/admin/settings` | admin | Read or change the question timing |
 | `GET/POST/PUT/DELETE /api/admin/questions…` | admin | Manage the question bank |
+| `POST /api/admin/questions/approve-all` | admin | Publish all drafts (optional `category`) |
 | `POST /api/admin/questions/generate` | admin | Generate drafts with Gemini |
 
 ## Database

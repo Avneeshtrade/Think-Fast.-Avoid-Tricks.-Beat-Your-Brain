@@ -19,9 +19,10 @@ import type {
   ReviewStatus,
 } from '../shared/types';
 import type { QuestionService } from './questionService';
+import type { SettingsService } from './settingsService';
 
 /** Picture-based categories are drawn by the game engine, so they are authored by hand. */
-export const AI_CATEGORIES: readonly Category[] = ['math', 'logic', 'memory', 'knowledge', 'word', 'unexpected'];
+export const AI_CATEGORIES: readonly Category[] = CATEGORIES.filter((category) => category !== 'visual' && category !== 'illusion');
 export const AI_MAX_PER_REQUEST = 10;
 
 interface AdminQuestionRow {
@@ -119,23 +120,33 @@ const CATEGORY_GUIDANCE: Partial<Record<Category, string>> = {
   knowledge: 'Well-established, timeless facts (science, nature, geography, human body). Nothing that changes over time.',
   word: 'Anagrams, palindromes, spelling, rhymes, compound words, letter patterns.',
   unexpected: 'Riddles and trick questions where careful reading reveals a surprising but undeniable answer.',
+  science: 'Physics, chemistry, biology, space and the human body. Settled textbook facts, especially ones people often get wrong.',
+  history: 'World history: inventions, ancient civilizations, explorers, famous firsts. Only undisputed facts and dates; avoid wars, politics and religion.',
+  geography: 'Countries, capitals, rivers, mountains, oceans, flags. Avoid disputed borders and any ranking that sources disagree on.',
+  sports: 'Rules, equipment, player counts, field layouts, origins of sports and the Olympics. Never ask about current champions, records, teams or active players.',
+  technology: 'How computers, the internet and everyday devices work, units, abbreviations, famous inventions. No product versions, prices or current companies\' leaders.',
+  entertainment: 'Classic movies, musical instruments, music theory, famous characters and composers. Never quote lyrics or dialogue; nothing recent or still changing.',
+  nature: 'Animals, plants, habitats and natural phenomena. Favor surprising but well-established facts.',
+  food: 'Ingredients, cooking methods, origins of dishes, fruit/vegetable surprises. No health or diet advice.',
 };
 
 const DIFFICULTY_GUIDANCE: Record<Difficulty, string> = {
   easy: 'Easy: most adults answer correctly in under 5 seconds.',
   medium: 'Medium: needs a moment of careful thought; a common trap catches many people.',
-  hard: 'Hard: a strong trap or multi-step reasoning, but still solvable in about 7 seconds.',
+  hard: 'Hard: a strong trap or multi-step reasoning, but still solvable within the time limit.',
 };
 
 export class AdminQuestionService {
   private readonly db: Db;
   private readonly questions: QuestionService;
   private readonly generator: JsonGenerator | null;
+  private readonly settings: SettingsService;
 
-  constructor(db: Db, questions: QuestionService, generator: JsonGenerator | null) {
+  constructor(db: Db, questions: QuestionService, generator: JsonGenerator | null, settings: SettingsService) {
     this.db = db;
     this.questions = questions;
     this.generator = generator;
+    this.settings = settings;
   }
 
   get aiEnabled(): boolean {
@@ -169,8 +180,8 @@ export class AdminQuestionService {
   }
 
   async stats(): Promise<AdminQuestionStats> {
-    const { rows } = await this.db.query<{ category: Category; source: QuestionSource; is_active: boolean; review_status: ReviewStatus; n: string }>(
-      `SELECT category, source, is_active, review_status, count(*) AS n FROM questions GROUP BY 1, 2, 3, 4`,
+    const { rows } = await this.db.query<{ category: Category; difficulty: Difficulty; source: QuestionSource; is_active: boolean; review_status: ReviewStatus; n: string }>(
+      `SELECT category, difficulty, source, is_active, review_status, count(*) AS n FROM questions GROUP BY 1, 2, 3, 4, 5`,
     );
     const stats: AdminQuestionStats = {
       total: 0,
@@ -178,6 +189,7 @@ export class AdminQuestionService {
       pending: 0,
       bySource: { seed: 0, ai: 0, manual: 0 },
       byCategory: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>,
+      coverage: Object.fromEntries(CATEGORIES.map((c) => [c, { easy: 0, medium: 0, hard: 0 }])) as AdminQuestionStats['coverage'],
     };
     for (const row of rows) {
       const n = Number(row.n);
@@ -186,6 +198,7 @@ export class AdminQuestionService {
       if (row.review_status === 'pending') stats.pending += n;
       stats.bySource[row.source] += n;
       stats.byCategory[row.category] += n;
+      if (row.is_active || row.review_status === 'pending') stats.coverage[row.category][row.difficulty] += n;
     }
     return stats;
   }
@@ -234,6 +247,17 @@ export class AdminQuestionService {
     return this.get(this.db, id);
   }
 
+  /** Approves every pending draft (optionally only one category) and puts them into rotation. */
+  async approveAll(category?: Category): Promise<number> {
+    const { rowCount } = await this.db.query(
+      `UPDATE questions SET review_status = 'approved', is_active = true, updated_at = now()
+       WHERE review_status = 'pending' AND ($1::text IS NULL OR category = $1)`,
+      [category ?? null],
+    );
+    this.questions.invalidate();
+    return rowCount ?? 0;
+  }
+
   async setActive(id: string, active: boolean): Promise<AdminQuestion> {
     const question = await this.get(this.db, id);
     if (active && question.reviewStatus === 'pending') throw conflict('Approve this draft before activating it.');
@@ -272,13 +296,13 @@ export class AdminQuestionService {
     const count = Math.min(Math.max(Math.round(request.count), 1), AI_MAX_PER_REQUEST);
 
     // Show Gemini existing questions in this category so it avoids duplicates.
-    const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE category = $1 ORDER BY random() LIMIT 40', [request.category]);
+    const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE category = $1 ORDER BY random() LIMIT 100', [request.category]);
     const allTexts = await this.db.query<{ text: string }>('SELECT text FROM questions');
     const seen = new Set(allTexts.rows.map((row) => questionFingerprint(row.text)));
 
     const raw = await this.generator.generateJson({
       model,
-      systemInstruction: this.systemInstruction(),
+      systemInstruction: this.systemInstruction((await this.settings.getTiming()).questionSeconds),
       prompt: this.prompt(request.category, request.difficulty, count, request.topic, existing.rows.map((row) => row.text)),
       responseSchema: GENERATION_SCHEMA as unknown as Record<string, unknown>,
     });
@@ -320,10 +344,10 @@ export class AdminQuestionService {
     return { model, created, rejected };
   }
 
-  private systemInstruction(): string {
+  private systemInstruction(questionSeconds: number): string {
     return [
       'You write questions for "Don\'t Trust Your Brain", a fast brain-teaser quiz game.',
-      'Players get exactly 7 seconds per question and choose 1 of 4 options.',
+      `Players get exactly ${questionSeconds} seconds per question and choose 1 of 4 options.`,
       'Rules for every question:',
       `- Question text: at most ${QUESTION_LIMITS.textMax} characters, readable in 3 seconds, original wording.`,
       `- Exactly 4 options, each at most ${QUESTION_LIMITS.optionMax} characters, all different, similar in length and style.`,

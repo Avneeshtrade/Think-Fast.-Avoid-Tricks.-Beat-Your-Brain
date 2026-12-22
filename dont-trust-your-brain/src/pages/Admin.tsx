@@ -1,25 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, RotateCcw, Search, Sparkles, Wand2 } from 'lucide-react';
+import { CheckCheck, ChevronDown, ChevronUp, Plus, RotateCcw, Search, Square, Wand2 } from 'lucide-react';
+import { BulkGenerate } from '../components/BulkGenerate';
 import { Header } from '../components/Header';
+import { NumberField } from '../components/NumberField';
 import { QuestionEditor } from '../components/QuestionEditor';
-import { CATEGORY_LABELS, DIFFICULTY_LABELS } from '../game/config/gameConfig';
+import { TimingSettings } from '../components/TimingSettings';
+import { CATEGORY_LABELS, DIFFICULTY_LABELS, DIFFICULTY_ORDER } from '../game/config/gameConfig';
 import type {
   AdminQuestion,
   AdminQuestionStats,
   AiConfig,
   Category,
   Difficulty,
-  GenerateQuestionsResponse,
+  GameTiming,
   QuestionDraft,
   QuestionSource,
 } from '../game/types/game.types';
+import { useGenerationRun, type GenerationRun } from '../hooks/useGenerationRun';
 import { api } from '../services/apiClient';
 
 interface AdminProps {
   onBack: () => void;
+  onTimingSaved: (timing: GameTiming) => void;
 }
 
-type Tab = 'generate' | 'review' | 'all';
+type Tab = 'generate' | 'review' | 'all' | 'settings';
 const PAGE_SIZE = 20;
 
 function errorText(error: unknown): string {
@@ -30,46 +35,77 @@ function errorText(error: unknown): string {
 // Generate tab
 // ---------------------------------------------------------------------------
 
-function GeneratePanel({ ai, onGenerated }: { ai: AiConfig; onGenerated: () => void }) {
+const MAX_PER_RUN = 1000;
+
+function AiOffCard() {
+  return (
+    <section className="card">
+      <h2>AI generation is off</h2>
+      <p className="muted">
+        Add a free Gemini API key to <code>server/.env</code> as <code>GEMINI_API_KEY=…</code> (get one at aistudio.google.com) and restart
+        the server.
+      </p>
+    </section>
+  );
+}
+
+/** Progress and outcome of the current run (shared by both generate forms). */
+function RunStatus({ run }: { run: GenerationRun }) {
+  if (!run.running && !run.message) return null;
+  return (
+    <section className="card" role="status">
+      {run.running ? (
+        <div className="bulk-progress">
+          <progress value={run.created} max={run.total} aria-label="Drafts added" />
+          <p>
+            {run.label}
+            <br />
+            <span className="muted">
+              {run.created} of {run.total} drafts added. Keep the Admin page open.
+            </span>
+          </p>
+          <button type="button" className="btn btn--danger btn--block" disabled={run.stopping} onClick={run.stop}>
+            <Square size={18} aria-hidden="true" /> {run.stopping ? 'Stopping after this batch…' : 'Stop'}
+          </button>
+        </div>
+      ) : (
+        <p>{run.message}</p>
+      )}
+      {run.rejected.length > 0 && (
+        <details className="generate-result">
+          <summary>{run.rejected.length} rejected by validation</summary>
+          <ul>
+            {run.rejected.map((r, i) => (
+              <li key={i}>
+                <strong>{r.text}</strong> — {r.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function GeneratePanel({ ai, run }: { ai: AiConfig; run: GenerationRun }) {
   const [category, setCategory] = useState<Category>(ai.categories[0] ?? 'knowledge');
-  const [difficulty, setDifficulty] = useState<Difficulty>('medium');
-  const [count, setCount] = useState(5);
+  const [difficulty, setDifficulty] = useState<Difficulty | 'mixed'>('mixed');
+  const [count, setCount] = useState(10);
   const [topic, setTopic] = useState('');
   const [model, setModel] = useState(ai.defaultModel);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<GenerateQuestionsResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  if (!ai.enabled) {
-    return (
-      <section className="card">
-        <h2>AI generation is off</h2>
-        <p className="muted">
-          Add a free Gemini API key to <code>server/.env</code> as <code>GEMINI_API_KEY=…</code> (get one at aistudio.google.com) and
-          restart the server.
-        </p>
-      </section>
-    );
-  }
-
-  const generate = async (): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    try {
-      const response = await api.admin.generate({ category, difficulty, count, topic: topic.trim() || undefined, model });
-      setResult(response);
-      onGenerated();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+  const generate = (): void => {
+    const levels: Difficulty[] = difficulty === 'mixed' ? DIFFICULTY_ORDER : [difficulty];
+    // Mixed: split evenly, the first levels take the remainder.
+    const jobs = levels
+      .map((level, i) => ({ category, difficulty: level, count: Math.floor(count / levels.length) + (i < count % levels.length ? 1 : 0) }))
+      .filter((job) => job.count > 0);
+    void run.start(jobs, { model, topic: topic.trim() || undefined });
   };
 
   return (
     <section className="card">
-      <h2>Generate questions with Gemini</h2>
+      <h2>Generate for one category</h2>
       <p className="muted">New questions are saved as drafts. Players only see them after you review and approve them.</p>
       <div className="admin-form">
         <label className="field">
@@ -84,18 +120,16 @@ function GeneratePanel({ ai, onGenerated }: { ai: AiConfig; onGenerated: () => v
         </label>
         <label className="field">
           <span>Difficulty</span>
-          <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
-            {(Object.keys(DIFFICULTY_LABELS) as Difficulty[]).map((d) => (
+          <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty | 'mixed')}>
+            <option value="mixed">All difficulties</option>
+            {DIFFICULTY_ORDER.map((d) => (
               <option key={d} value={d}>
                 {DIFFICULTY_LABELS[d]}
               </option>
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>How many (1–{ai.maxPerRequest})</span>
-          <input type="number" min={1} max={ai.maxPerRequest} value={count} onChange={(e) => setCount(Math.min(ai.maxPerRequest, Math.max(1, Number(e.target.value) || 1)))} />
-        </label>
+        <NumberField label={`How many (up to ${MAX_PER_RUN})`} value={count} min={1} max={MAX_PER_RUN} onChange={setCount} />
         <label className="field">
           <span>Gemini model</span>
           <select value={model} onChange={(e) => setModel(e.target.value)}>
@@ -112,37 +146,22 @@ function GeneratePanel({ ai, onGenerated }: { ai: AiConfig; onGenerated: () => v
         </label>
       </div>
       <p className="muted">Picture categories (Visual Observation, Optical Illusion) are drawn by the game and can't be generated.</p>
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-      <button type="button" className="btn btn--primary btn--block" onClick={() => void generate()} disabled={busy}>
-        {busy ? <span className="spinner spinner--small" aria-hidden="true" /> : <Wand2 size={20} aria-hidden="true" />}
-        {busy ? 'Gemini is thinking…' : `Generate ${count} question${count === 1 ? '' : 's'}`}
+      <button type="button" className="btn btn--primary btn--block" onClick={generate} disabled={run.running}>
+        <Wand2 size={20} aria-hidden="true" />
+        {`Generate ${count} question${count === 1 ? '' : 's'}`}
       </button>
-
-      {result && (
-        <div className="generate-result" role="status">
-          <p>
-            <Sparkles size={16} aria-hidden="true" /> <strong>{result.created.length}</strong> draft{result.created.length === 1 ? '' : 's'} added
-            for review using {result.model}.
-          </p>
-          {result.rejected.length > 0 && (
-            <details>
-              <summary>{result.rejected.length} rejected by validation</summary>
-              <ul>
-                {result.rejected.map((r, i) => (
-                  <li key={i}>
-                    <strong>{r.text}</strong> — {r.reason}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </div>
-      )}
     </section>
+  );
+}
+
+function GenerateTab({ ai, stats, onProgress }: { ai: AiConfig; stats: AdminQuestionStats; onProgress: () => void }) {
+  const run = useGenerationRun(ai.maxPerRequest, onProgress);
+  return (
+    <>
+      <RunStatus run={run} />
+      <BulkGenerate ai={ai} stats={stats} run={run} />
+      <GeneratePanel ai={ai} run={run} />
+    </>
   );
 }
 
@@ -244,6 +263,8 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
+  const [approving, setApproving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(
     async (append: boolean, from: number) => {
@@ -266,6 +287,23 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
     setOffset(0);
     void load(false, 0);
   }, [load, refreshKey]);
+
+  const approveAll = async (): Promise<void> => {
+    const what = `${total} ${category ? `${CATEGORY_LABELS[category]} ` : ''}draft${total === 1 ? '' : 's'}`;
+    if (!window.confirm(`Approve ${what}? Players can get these questions straight away. Edits you haven't saved are lost.`)) return;
+    setApproving(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const { approved } = await api.admin.approveAll(category || undefined);
+      setNotice(`${approved} question${approved === 1 ? '' : 's'} approved and live.`);
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setApproving(false);
+    }
+  };
 
   return (
     <section className="card">
@@ -304,10 +342,34 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
         </div>
       )}
 
+      {mode === 'review' && (
+        <div className="admin-filters">
+          <select value={category} onChange={(e) => setCategory(e.target.value as Category | '')} aria-label="Category">
+            <option value="">All categories</option>
+            {(Object.keys(CATEGORY_LABELS) as Category[]).map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABELS[c]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <p className="muted admin-count">
         {total} question{total === 1 ? '' : 's'}
         {mode === 'review' ? ' waiting for review' : ''}
       </p>
+      {mode === 'review' && total > 0 && !error && (
+        <button type="button" className="btn btn--secondary btn--block approve-all" disabled={approving || loading} onClick={() => void approveAll()}>
+          <CheckCheck size={20} aria-hidden="true" />
+          {approving ? 'Approving…' : `Approve all ${total}${category ? ` in ${CATEGORY_LABELS[category]}` : ''}`}
+        </button>
+      )}
+      {notice && (
+        <p className="success-text approve-all" role="status">
+          {notice}
+        </p>
+      )}
 
       {error ? (
         <div className="empty-state empty-state--error" role="alert">
@@ -317,7 +379,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
           </button>
         </div>
       ) : items.length === 0 && !loading ? (
-        <p className="empty-state">{mode === 'review' ? 'Nothing to review. Generate some questions with Gemini!' : 'No questions match these filters.'}</p>
+        <p className="empty-state">{mode === 'review' ? 'Nothing to review here. Generate some questions with Gemini!' : 'No questions match these filters.'}</p>
       ) : (
         <ul className="admin-list">
           {items.map((item) => (
@@ -353,7 +415,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
 // ---------------------------------------------------------------------------
 
 /** Admin console: generate questions with Gemini, review drafts, manage the question bank. */
-export function Admin({ onBack }: AdminProps) {
+export function Admin({ onBack, onTimingSaved }: AdminProps) {
   const [tab, setTab] = useState<Tab>('generate');
   const [ai, setAi] = useState<AiConfig | null>(null);
   const [stats, setStats] = useState<AdminQuestionStats | null>(null);
@@ -362,10 +424,14 @@ export function Admin({ onBack }: AdminProps) {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const refresh = useCallback(() => {
-    setRefreshKey((k) => k + 1);
+  const refreshStats = useCallback(() => {
     api.admin.stats().then(setStats).catch(() => undefined);
   }, []);
+
+  const refresh = useCallback(() => {
+    setRefreshKey((k) => k + 1);
+    refreshStats();
+  }, [refreshStats]);
 
   useEffect(() => {
     Promise.all([api.admin.aiConfig(), api.admin.stats()])
@@ -408,7 +474,7 @@ export function Admin({ onBack }: AdminProps) {
         </section>
       )}
 
-      <div className="segmented segmented--three" role="tablist" aria-label="Admin sections">
+      <div className="segmented segmented--four" role="tablist" aria-label="Admin sections">
         <button type="button" role="tab" aria-selected={tab === 'generate'} className={`segmented__option ${tab === 'generate' ? 'is-active' : ''}`} onClick={() => setTab('generate')}>
           Generate
         </button>
@@ -418,16 +484,22 @@ export function Admin({ onBack }: AdminProps) {
         <button type="button" role="tab" aria-selected={tab === 'all'} className={`segmented__option ${tab === 'all' ? 'is-active' : ''}`} onClick={() => setTab('all')}>
           All questions
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'settings'} className={`segmented__option ${tab === 'settings' ? 'is-active' : ''}`} onClick={() => setTab('settings')}>
+          Settings
+        </button>
       </div>
 
+      {/* Stays mounted, so a bulk run keeps going while you review drafts. */}
+      {ai?.enabled && stats && (
+        <div className="admin-generate" hidden={tab !== 'generate'}>
+          <GenerateTab ai={ai} stats={stats} onProgress={refreshStats} />
+        </div>
+      )}
+
       {tab === 'generate' &&
-        (ai ? (
-          <GeneratePanel
-            ai={ai}
-            onGenerated={() => {
-              refresh();
-            }}
-          />
+        !(ai?.enabled && stats) &&
+        (ai && !ai.enabled ? (
+          <AiOffCard />
         ) : (
           <div className="loading-inline" role="status">
             <span className="spinner" aria-hidden="true" /> Loading…
@@ -435,6 +507,8 @@ export function Admin({ onBack }: AdminProps) {
         ))}
 
       {tab === 'review' && <QuestionList mode="review" refreshKey={refreshKey} onChanged={refresh} />}
+
+      {tab === 'settings' && <TimingSettings onSaved={onTimingSaved} />}
 
       {tab === 'all' && (
         <>

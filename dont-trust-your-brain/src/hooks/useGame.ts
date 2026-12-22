@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AnswerFeedback,
   AnswerSubmission,
+  Category,
   DailyChallengeRecord,
   GameCompletion,
   GameLaunchOptions,
@@ -21,6 +22,8 @@ export type ResultSummary = GameCompletion;
 
 export interface GameController {
   settings: Settings;
+  /** Categories used for classic rounds ; null = all of them. */
+  categories: Category[] | null;
   stats: PlayerStats;
   bestScore: number;
   achievements: UnlockedAchievements;
@@ -32,8 +35,9 @@ export interface GameController {
   launchKey: number;
   starting: boolean;
   lastSummary: ResultSummary | null;
-  /** Asks the backend for a new round. Resolves false and sets `error` on failure. */
-  startGame: (mode: GameMode) => Promise<boolean>;
+  /** Asks the backend for a new round. Resolves false and sets `error` on failure.
+   *  Passing `categories` remembers them for this and later classic rounds. */
+  startGame: (mode: GameMode, categories?: Category[] | null) => Promise<boolean>;
   submitAnswer: (submission: AnswerSubmission) => Promise<AnswerFeedback>;
   completeGame: () => Promise<ResultSummary>;
   abandonGame: () => void;
@@ -56,6 +60,7 @@ function describeError(error: unknown): string {
  */
 export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authenticated' | 'anonymous'): GameController {
   const [settings, setSettings] = useState<Settings>(() => storage.loadSettings());
+  const [categories, setCategories] = useState<Category[] | null>(() => storage.loadCategories());
   const [stats, setStats] = useState<PlayerStats>(() => storage.loadStats());
   const [bestScore, setBestScore] = useState<number>(() => storage.loadBestScore());
   const [achievements, setAchievements] = useState<UnlockedAchievements>(() => storage.loadAchievements());
@@ -131,13 +136,19 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   }, []);
 
   const startGame = useCallback(
-    async (mode: GameMode): Promise<boolean> => {
+    async (mode: GameMode, picked?: Category[] | null): Promise<boolean> => {
       setStarting(true);
       setError(null);
+      const chosen = picked === undefined ? categories : picked;
+      if (picked !== undefined) {
+        setCategories(picked);
+        storage.saveCategories(picked);
+      }
       try {
         const dateKey = toDateKey();
         setTodayKey(dateKey);
-        const session = await api.startGame(mode, settings.difficulty, dateKey);
+        // The daily challenge is the same for everyone, so categories only apply to classic rounds.
+        const session = await api.startGame(mode, settings.difficulty, dateKey, mode === 'classic' && chosen ? chosen : undefined);
         setLaunch({ session, animationsEnabled: settings.animationsEnabled });
         setLaunchKey((key) => key + 1);
         return true;
@@ -148,7 +159,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
         setStarting(false);
       }
     },
-    [settings.difficulty, settings.animationsEnabled],
+    [settings.difficulty, settings.animationsEnabled, categories],
   );
 
   const sessionId = launch?.session.sessionId ?? null;
@@ -204,6 +215,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   return useMemo(
     () => ({
       settings,
+      categories,
       stats,
       bestScore,
       achievements,
@@ -226,6 +238,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
     }),
     [
       settings,
+      categories,
       stats,
       bestScore,
       achievements,

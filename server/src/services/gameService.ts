@@ -1,6 +1,6 @@
 import { withTransaction, type Db, type DbClient } from '../db/pool';
 import { badRequest, conflict, notFound } from '../errors';
-import { DAILY_DIFFICULTY, GAME_RULES } from '../shared/rules';
+import { CATEGORIES, DAILY_DIFFICULTY, GAME_RULES } from '../shared/rules';
 import { QuestionManager } from '../shared/questionSelection';
 import { scoreAnswer, type AnswerOutcome } from '../shared/scoring';
 import { applyGameResult, evaluateAchievements, updateDailyRecord } from '../shared/progress';
@@ -9,6 +9,7 @@ import type {
   AnswerFeedback,
   AnswerRecord,
   AnswerSubmission,
+  Category,
   DailyChallengeRecord,
   Difficulty,
   GameCompletion,
@@ -18,6 +19,7 @@ import type {
   Question,
 } from '../shared/types';
 import { QuestionService, toPublicQuestion } from './questionService';
+import type { SettingsService } from './settingsService';
 import { getAchievements, getProfile, statsFromRow, type StatsRow } from './userService';
 
 interface SessionRow {
@@ -28,6 +30,8 @@ interface SessionRow {
   date_key: string | null;
   question_ids: string[];
   served_options: string[][];
+  /** Answer time this round started with (null for rounds older than this setting). */
+  question_seconds: number | null;
   status: 'active' | 'completed' | 'abandoned';
   score: number;
   streak: number;
@@ -64,41 +68,55 @@ export function resolveDailyDateKey(clientDateKey: string | undefined, now = new
   return clientDateKey;
 }
 
-/** Round timing from the server's environment (QUESTION_SECONDS, MEMORIZE_SECONDS). */
-export interface GameTiming {
-  questionSeconds: number;
-  memorizeSeconds: number;
-}
-
 export class GameService {
   private readonly db: Db;
   private readonly questions: QuestionService;
-  private readonly timing: GameTiming;
+  private readonly settings: SettingsService;
 
-  constructor(db: Db, questions: QuestionService, timing: GameTiming = { questionSeconds: GAME_RULES.secondsPerQuestion, memorizeSeconds: 5 }) {
+  constructor(db: Db, questions: QuestionService, settings: SettingsService) {
     this.db = db;
     this.questions = questions;
-    this.timing = timing;
+    this.settings = settings;
+  }
+
+  /** Categories with enough active questions for a whole round. Players only see these. */
+  async availableCategories(): Promise<Category[]> {
+    const counts = new Map<Category, number>();
+    for (const { category } of await this.questions.getActive()) counts.set(category, (counts.get(category) ?? 0) + 1);
+    return CATEGORIES.filter((category) => (counts.get(category) ?? 0) >= GAME_RULES.questionsPerRound);
   }
 
   /** Picks the round's questions on the server and stores the session. Answers are never sent. */
   async startSession(
     userId: string,
-    input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string },
+    input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[] },
   ): Promise<GameSessionStart> {
-    const bank = await this.questions.getActive();
+    let bank = await this.questions.getActive();
     if (bank.length < GAME_RULES.questionsPerRound) throw new Error('The question bank has too few active questions.');
+    // Categories still being filled stay out of every round until they are ready.
+    const ready = await this.availableCategories();
+    if (ready.length > 0) bank = bank.filter((question) => ready.includes(question.category));
 
     let difficulty: Difficulty = input.difficulty ?? 'medium';
     let dateKey: string | null = null;
     let random: () => number = Math.random;
     let avoidIds: string[] = [];
+    let categories: Category[] | null = null;
 
     if (input.mode === 'daily') {
       dateKey = resolveDailyDateKey(input.dateKey);
       difficulty = DAILY_DIFFICULTY;
       random = mulberry32(dailySeed(dateKey));
     } else {
+      // Only the categories the player picked. The daily challenge ignores this: everyone gets the same questions.
+      if (input.categories) {
+        const picked = ready.filter((category) => input.categories?.includes(category));
+        if (picked.length === 0) throw badRequest('Those categories are not available right now. Please pick others.');
+        if (picked.length < ready.length) {
+          categories = picked;
+          bank = bank.filter((question) => picked.includes(question.category));
+        }
+      }
       // Avoid repeating the previous classic round's questions.
       const { rows } = await this.db.query<{ question_ids: string[] }>(
         `SELECT question_ids FROM game_sessions WHERE user_id = $1 AND mode = 'classic' ORDER BY started_at DESC LIMIT 1`,
@@ -107,11 +125,12 @@ export class GameService {
       avoidIds = rows[0]?.question_ids ?? [];
     }
 
+    const timing = await this.settings.getTiming();
     const selected = new QuestionManager(bank, random).buildSession({ difficulty, avoidIds });
     const { rows } = await this.db.query<{ id: string }>(
-      `INSERT INTO game_sessions (user_id, mode, difficulty, date_key, question_ids, served_options)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [userId, input.mode, difficulty, dateKey, selected.map((q) => q.id), JSON.stringify(selected.map((q) => q.options))],
+      `INSERT INTO game_sessions (user_id, mode, difficulty, date_key, question_ids, served_options, question_seconds)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [userId, input.mode, difficulty, dateKey, selected.map((q) => q.id), JSON.stringify(selected.map((q) => q.options)), timing.questionSeconds],
     );
 
     return {
@@ -119,11 +138,12 @@ export class GameService {
       mode: input.mode,
       difficulty,
       dateKey,
-      secondsPerQuestion: this.timing.questionSeconds,
-      // Every memory question uses the same memorize time (MEMORIZE_SECONDS), whatever is stored per question.
+      categories,
+      secondsPerQuestion: timing.questionSeconds,
+      // Every memory question uses the same memorize time, whatever is stored per question.
       questions: selected.map((question) => {
         const pub = toPublicQuestion(question);
-        return pub.memorize ? { ...pub, memorize: { ...pub.memorize, durationMs: Math.round(this.timing.memorizeSeconds * 1000) } } : pub;
+        return pub.memorize ? { ...pub, memorize: { ...pub.memorize, durationMs: Math.round(timing.memorizeSeconds * 1000) } } : pub;
       }),
     };
   }
@@ -152,7 +172,7 @@ export class GameService {
       const isCorrect = !timedOut && submission.selected === question.correctAnswer;
       const outcome: AnswerOutcome = timedOut ? 'timeout' : isCorrect ? 'correct' : 'wrong';
       const scored = scoreAnswer(session.streak, outcome);
-      const maxMs = this.timing.questionSeconds * 1000;
+      const maxMs = (session.question_seconds ?? (await this.settings.getTiming()).questionSeconds) * 1000;
       const responseTimeMs =
         timedOut || submission.responseTimeMs === null ? null : Math.min(Math.max(Math.round(submission.responseTimeMs), 0), maxMs);
 
