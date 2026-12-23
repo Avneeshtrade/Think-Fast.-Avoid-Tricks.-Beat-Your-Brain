@@ -47,6 +47,8 @@ function commonHead(config: SiteConfig, file: string, title: string, description
   const url = config.siteUrl ? `${config.siteUrl}/${file}` : '';
   return [
     config.adsense.publisherId && `<meta name="google-adsense-account" content="ca-${config.adsense.publisherId}" />`,
+    config.adsense.publisherId &&
+      `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${config.adsense.publisherId}"\n     crossorigin="anonymous"></script>`,
     url && `<link rel="canonical" href="${esc(url)}" />`,
     url && `<meta property="og:url" content="${esc(url)}" />`,
     `<meta property="og:title" content="${esc(title)}" />`,
@@ -73,7 +75,6 @@ const guideCards = (pages: readonly SitePage[]): string =>
     .join('')}</ul>`;
 
 function renderPage(root: string, config: SiteConfig, page: SitePage, cssVersion: string): string {
-  const { publisherId } = config.adsense;
   const isGuide = page.kind === 'guide';
   const contact = config.contactEmail
     ? `<a href="mailto:${esc(config.contactEmail)}">${esc(config.contactEmail)}</a>`
@@ -90,11 +91,6 @@ function renderPage(root: string, config: SiteConfig, page: SitePage, cssVersion
     return values[key];
   });
   const fullTitle = `${page.title} | ${config.siteName}`;
-  // The ad script is loaded on guides only, so Auto ads can never appear over the game.
-  const adScript =
-    isGuide && publisherId
-      ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${publisherId}" crossorigin="anonymous"></script>`
-      : '';
   const navLinks = [
     ['./', 'Play'],
     ['./guides.html', 'Guides'],
@@ -115,7 +111,6 @@ function renderPage(root: string, config: SiteConfig, page: SitePage, cssVersion
     ${commonHead(config, `${page.slug}.html`, fullTitle, page.description)}
     <link rel="icon" type="image/svg+xml" href="./assets/icons/logo.svg" />
     <link rel="stylesheet" href="./site.css?v=${cssVersion}" />
-    ${adScript}
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>

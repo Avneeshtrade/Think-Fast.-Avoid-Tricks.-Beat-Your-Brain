@@ -9,11 +9,11 @@ declare global {
 
 const { resultSlot } = siteConfig.adsense;
 const publisherId = siteConfig.adsense.publisherId.trim().replace(/^ca-/, '');
-const SCRIPT_ID = 'adsense-script';
 
 /**
  * One AdSense unit for the results screen. Renders nothing until both the
  * publisher ID and `resultSlot` are set in site.config.json.
+ * The AdSense script itself is in the page <head> (see site/plugin.ts).
  * Never use this on the Game page: Google does not allow these ads on game screens.
  */
 export function AdSlot() {
@@ -25,14 +25,6 @@ export function AdSlot() {
     // `requested` stops React StrictMode from asking for the same ad twice.
     if (!enabled || !element || element.dataset.requested) return;
     element.dataset.requested = 'true';
-    if (!document.getElementById(SCRIPT_ID)) {
-      const script = document.createElement('script');
-      script.id = SCRIPT_ID;
-      script.async = true;
-      script.crossOrigin = 'anonymous';
-      script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${publisherId}`;
-      document.head.appendChild(script);
-    }
     try {
       (window.adsbygoogle ??= []).push({});
     } catch (error) {

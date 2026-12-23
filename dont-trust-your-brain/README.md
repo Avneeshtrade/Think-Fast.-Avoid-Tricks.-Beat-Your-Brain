@@ -207,7 +207,7 @@ All settings are in `site.config.json`. Rebuild and redeploy after changing it.
 | --- | --- |
 | `siteUrl` | Your live address, for example `https://www.example.com` |
 | `ownerName`, `contactEmail` | Shown publicly on the About, Contact, Privacy and Terms pages |
-| `adsense.publisherId` | `pub-` and 16 digits. Adds the ownership tag and `ads.txt`, and loads AdSense on the guide pages |
+| `adsense.publisherId` | `pub-` and 16 digits. Adds the ownership tag and `ads.txt`, and loads the AdSense script in the `<head>` of every page, including the game |
 | `adsense.articleSlot` | Number of the display ad unit for guide pages |
 | `adsense.resultSlot` | Optional: number of the ad unit below the results screen |
 
@@ -217,6 +217,6 @@ All settings are in `site.config.json`. Rebuild and redeploy after changing it.
 4. In AdSense, open **Privacy & messaging** and publish the European regulations message.
 5. After approval, create display ad units, fill in the slot numbers, then build and deploy.
 
-Ads never load on the game screen. If you use `resultSlot`, keep **Auto ads off** in AdSense: the ad script stays loaded when a player starts the next round, and Auto ads could then appear over the game. Never click your own ads.
+No ad unit is placed on the game screen, but the AdSense script is loaded there. Keep **Auto ads off** in AdSense, or exclude the home page (`/`) from them, otherwise they could appear over the game. Never click your own ads.
 
 LocalStorage keeps a cached copy of settings and stats (`dtby_settings`, `dtby_player_stats` and so on), so the home screen loads instantly. The backend is the source of truth.
