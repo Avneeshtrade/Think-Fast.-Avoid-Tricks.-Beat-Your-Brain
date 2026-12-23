@@ -75,8 +75,8 @@ export function HowToPlay({ onBack, onStart, secondsPerQuestion = GAME_RULES.sec
       <section className="card">
         <h2>Daily Challenge</h2>
         <p>
-          Everyone gets the same 10 questions on the same date. Come back tomorrow for a new set — and try to beat your
-          best daily score.
+          Everyone gets the same 10 questions on the same date. If you have already had one of them, you get a new one
+          instead. Come back tomorrow for a new set — and try to beat your best daily score.
         </p>
       </section>
 

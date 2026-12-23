@@ -13,11 +13,12 @@ import { formatNumber } from '../utils/helpers';
 interface ResultProps {
   summary: ResultSummary | null;
   bestScore: number;
+  starting: boolean;
   onPlayAgain: () => void;
   onHome: () => void;
 }
 
-export function Result({ summary, bestScore, onPlayAgain, onHome }: ResultProps) {
+export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: ResultProps) {
   const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
@@ -114,8 +115,9 @@ export function Result({ summary, bestScore, onPlayAgain, onHome }: ResultProps)
       )}
 
       <nav className="result-actions" aria-label="Next steps">
-        <button type="button" className="btn btn--primary btn--large" onClick={onPlayAgain}>
-          <RotateCcw size={20} aria-hidden="true" /> Play Again
+        <button type="button" className="btn btn--primary btn--large" onClick={onPlayAgain} disabled={starting}>
+          {starting ? <span className="spinner spinner--small" aria-hidden="true" /> : <RotateCcw size={20} aria-hidden="true" />}
+          {starting ? 'Preparing new questions…' : 'Play Again'}
         </button>
         <button type="button" className="btn btn--secondary" onClick={() => setReviewOpen(true)}>
           <ListChecks size={20} aria-hidden="true" /> Review Answers

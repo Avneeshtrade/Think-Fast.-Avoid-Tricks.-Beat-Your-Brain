@@ -93,7 +93,7 @@ export function Home({
       <nav className="menu" aria-label="Main menu">
         <button type="button" className="btn btn--primary btn--large" onClick={onStart} disabled={starting}>
           {starting ? <span className="spinner spinner--small" aria-hidden="true" /> : <Play size={22} aria-hidden="true" />}
-          {starting ? 'Loading questions…' : 'Start Game'}
+          {starting ? 'Preparing new questions…' : 'Start Game'}
           <span className="btn__hint">{DIFFICULTY_LABELS[settings.difficulty]}</span>
         </button>
         <button type="button" className="btn btn--secondary" onClick={onDaily} disabled={starting}>

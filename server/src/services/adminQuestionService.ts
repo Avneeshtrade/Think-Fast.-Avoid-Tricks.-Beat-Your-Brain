@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Db, Queryable } from '../db/pool';
+import { withTransaction, type Db, type Queryable } from '../db/pool';
 import { badRequest, conflict, notFound, HttpError } from '../errors';
 import type { JsonGenerator } from '../ai/gemini';
 import { CATEGORIES, CATEGORY_LABELS, DIFFICULTIES } from '../shared/rules';
@@ -136,6 +136,28 @@ const DIFFICULTY_GUIDANCE: Record<Difficulty, string> = {
   hard: 'Hard: a strong trap or multi-step reasoning, but still solvable within the time limit.',
 };
 
+/** Identifies a question. Memory questions often share a text ("What was the 3rd item?") and differ in what is memorized. */
+function questionKey(text: string, memorize: { content: string } | null | undefined): string {
+  return memorize ? `${questionFingerprint(text)}|${memorize.content.toLowerCase().replace(/\s+/g, ' ').trim()}` : questionFingerprint(text);
+}
+
+const FILLER_WORDS = new Set(
+  'a an the is are was were be do does did has have had of in on at to for from by with and or it its this that these those which what who whom whose when where why how many much you your can could will would if s'.split(' '),
+);
+
+function contentWords(text: string): Set<string> {
+  return new Set(questionFingerprint(text).split(' ').filter((word) => word && !FILLER_WORDS.has(word)));
+}
+
+/** True when two questions with the same answer are mostly made of the same words, i.e. one rewords the other. */
+function isReworded(a: { text: string; correctAnswer: string }, b: { text: string; correctAnswer: string }): boolean {
+  if (a.correctAnswer.trim().toLowerCase() !== b.correctAnswer.trim().toLowerCase()) return false;
+  const [first, second] = [contentWords(a.text), contentWords(b.text)];
+  const smaller = Math.min(first.size, second.size);
+  if (smaller === 0) return false;
+  return [...first].filter((word) => second.has(word)).length / smaller >= 0.6;
+}
+
 export class AdminQuestionService {
   private readonly db: Db;
   private readonly questions: QuestionService;
@@ -212,7 +234,7 @@ export class AdminQuestionService {
   /** Creates a question by hand. It goes live immediately. */
   async create(draft: QuestionDraft, adminId: string): Promise<AdminQuestion> {
     const clean = this.validated(draft);
-    await this.ensureNotDuplicate(clean.text);
+    await this.ensureNotDuplicate(clean);
     const id = `manual-${clean.category}-${randomBytes(4).toString('hex')}`;
     await this.insert(this.db, id, clean, { source: 'manual', pending: false, adminId, model: null });
     this.questions.invalidate();
@@ -225,7 +247,7 @@ export class AdminQuestionService {
       throw badRequest('Picture questions cannot change category.');
     }
     const clean = this.validated(draft);
-    await this.ensureNotDuplicate(clean.text, id);
+    await this.ensureNotDuplicate(clean, id);
     await this.db.query(
       `UPDATE questions SET category = $2, difficulty = $3, text = $4, options = $5, correct_answer = $6, explanation = $7,
          memorize = $8, edited_by_admin = true, updated_at = now()
@@ -287,7 +309,8 @@ export class AdminQuestionService {
   // AI generation
   // -------------------------------------------------------------------------
 
-  async generate(request: GenerateQuestionsRequest, adminId: string, model: string): Promise<GenerateQuestionsResponse> {
+  /** With an `adminId` the questions are drafts to review. With null (made for a waiting player) they go live at once. */
+  async generate(request: GenerateQuestionsRequest, adminId: string | null, model: string): Promise<GenerateQuestionsResponse> {
     if (!this.generator) throw new HttpError(503, 'ai_disabled', 'AI generation is not configured. Set GEMINI_API_KEY on the server.');
     if (!AI_CATEGORIES.includes(request.category)) {
       throw badRequest(`AI can generate ${AI_CATEGORIES.map((c) => CATEGORY_LABELS[c]).join(', ')} questions. Picture categories are hand-made.`);
@@ -296,9 +319,7 @@ export class AdminQuestionService {
     const count = Math.min(Math.max(Math.round(request.count), 1), AI_MAX_PER_REQUEST);
 
     // Show Gemini existing questions in this category so it avoids duplicates.
-    const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE category = $1 ORDER BY random() LIMIT 100', [request.category]);
-    const allTexts = await this.db.query<{ text: string }>('SELECT text FROM questions');
-    const seen = new Set(allTexts.rows.map((row) => questionFingerprint(row.text)));
+    const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE category = $1 ORDER BY random() LIMIT 200', [request.category]);
 
     const raw = await this.generator.generateJson({
       model,
@@ -311,35 +332,51 @@ export class AdminQuestionService {
     const created: AdminQuestion[] = [];
     const rejected: { text: string; reason: string }[] = [];
 
-    for (const candidate of candidates.slice(0, count)) {
-      const draft: QuestionDraft = {
-        category: request.category,
-        difficulty: request.difficulty,
-        text: candidate.text,
-        options: candidate.options as QuestionDraft['options'],
-        correctAnswer: candidate.correctAnswer,
-        explanation: candidate.explanation,
-        memorize:
-          request.category === 'memory' && candidate.memorizeContent
-            ? { content: candidate.memorizeContent, durationMs: memorizeDuration(request.difficulty, candidate.memorizeContent) }
-            : null,
-      };
-      const problems = validateQuestionDraft(draft);
-      if (problems.length > 0) {
-        rejected.push({ text: candidate.text || '(empty)', reason: problems.join(' ') });
-        continue;
+    // Checked and saved one batch at a time, so parallel requests cannot add the same question twice.
+    await withTransaction(this.db, async (client) => {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('generate-questions'))`);
+      const bank = await client.query<{ text: string; correct_answer: string; memorize: MemorizeStep | null }>(
+        'SELECT text, correct_answer, memorize FROM questions',
+      );
+      const seen = new Set(bank.rows.map((row) => questionKey(row.text, row.memorize)));
+      const similar = bank.rows.map((row) => ({ text: row.text, correctAnswer: row.correct_answer }));
+
+      for (const candidate of candidates.slice(0, count)) {
+        const draft: QuestionDraft = {
+          category: request.category,
+          difficulty: request.difficulty,
+          text: candidate.text,
+          options: candidate.options as QuestionDraft['options'],
+          correctAnswer: candidate.correctAnswer,
+          explanation: candidate.explanation,
+          memorize:
+            request.category === 'memory' && candidate.memorizeContent
+              ? { content: candidate.memorizeContent, durationMs: memorizeDuration(request.difficulty, candidate.memorizeContent) }
+              : null,
+        };
+        const problems = validateQuestionDraft(draft);
+        if (problems.length > 0) {
+          rejected.push({ text: candidate.text || '(empty)', reason: problems.join(' ') });
+          continue;
+        }
+        const clean = normalizeDraft(draft);
+        const key = questionKey(clean.text, clean.memorize);
+        if (seen.has(key)) {
+          rejected.push({ text: clean.text, reason: 'Duplicate of an existing question.' });
+          continue;
+        }
+        if (!clean.memorize && similar.some((other) => isReworded(clean, other))) {
+          rejected.push({ text: clean.text, reason: 'Rewords an existing question.' });
+          continue;
+        }
+        seen.add(key);
+        similar.push(clean);
+        const id = `ai-${clean.category}-${randomBytes(4).toString('hex')}`;
+        await this.insert(client, id, clean, { source: 'ai', pending: adminId !== null, adminId, model });
+        created.push(await this.get(client, id));
       }
-      const clean = normalizeDraft(draft);
-      const fingerprint = questionFingerprint(clean.text);
-      if (seen.has(fingerprint)) {
-        rejected.push({ text: clean.text, reason: 'Duplicate of an existing question.' });
-        continue;
-      }
-      seen.add(fingerprint);
-      const id = `ai-${clean.category}-${randomBytes(4).toString('hex')}`;
-      await this.insert(this.db, id, clean, { source: 'ai', pending: true, adminId, model });
-      created.push(await this.get(this.db, id));
-    }
+    });
+    if (created.length > 0) this.questions.invalidate();
     if (candidates.length === 0) rejected.push({ text: '(none)', reason: 'Gemini returned no questions. Try again.' });
     return { model, created, rejected };
   }
@@ -399,10 +436,10 @@ export class AdminQuestionService {
     return normalizeDraft(draft);
   }
 
-  private async ensureNotDuplicate(text: string, exceptId?: string): Promise<void> {
-    const { rows } = await this.db.query<{ id: string; text: string }>('SELECT id, text FROM questions');
-    const fingerprint = questionFingerprint(text);
-    const clash = rows.find((row) => row.id !== exceptId && questionFingerprint(row.text) === fingerprint);
+  private async ensureNotDuplicate(draft: QuestionDraft, exceptId?: string): Promise<void> {
+    const { rows } = await this.db.query<{ id: string; text: string; memorize: MemorizeStep | null }>('SELECT id, text, memorize FROM questions');
+    const key = questionKey(draft.text, draft.memorize);
+    const clash = rows.find((row) => row.id !== exceptId && questionKey(row.text, row.memorize) === key);
     if (clash) throw conflict(`A question with the same text already exists (${clash.id}).`);
   }
 
@@ -410,7 +447,7 @@ export class AdminQuestionService {
     db: Queryable,
     id: string,
     draft: QuestionDraft,
-    meta: { source: QuestionSource; pending: boolean; adminId: string; model: string | null },
+    meta: { source: QuestionSource; pending: boolean; adminId: string | null; model: string | null },
   ): Promise<void> {
     await db.query(
       `INSERT INTO questions (id, category, difficulty, text, options, correct_answer, explanation, memorize,

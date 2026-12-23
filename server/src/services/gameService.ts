@@ -1,10 +1,10 @@
 import { withTransaction, type Db, type DbClient } from '../db/pool';
-import { badRequest, conflict, notFound } from '../errors';
-import { CATEGORIES, DAILY_DIFFICULTY, GAME_RULES } from '../shared/rules';
+import { badRequest, conflict, HttpError, notFound } from '../errors';
+import { CATEGORIES, DAILY_DIFFICULTY, DIFFICULTY_ORDER, DIFFICULTY_PLAN, GAME_RULES } from '../shared/rules';
 import { QuestionManager } from '../shared/questionSelection';
 import { scoreAnswer, type AnswerOutcome } from '../shared/scoring';
 import { applyGameResult, evaluateAchievements, updateDailyRecord } from '../shared/progress';
-import { calculateAccuracy, dailySeed, mulberry32 } from '../shared/helpers';
+import { calculateAccuracy, dailySeed, mulberry32, shuffle } from '../shared/helpers';
 import type {
   AnswerFeedback,
   AnswerRecord,
@@ -18,7 +18,9 @@ import type {
   GameSessionStart,
   Question,
 } from '../shared/types';
+import { AI_CATEGORIES } from './adminQuestionService';
 import { QuestionService, toPublicQuestion } from './questionService';
+import type { QuestionSupply, SupplyRequest } from './questionSupply';
 import type { SettingsService } from './settingsService';
 import { getAchievements, getProfile, statsFromRow, type StatsRow } from './userService';
 
@@ -52,6 +54,19 @@ interface AnswerRow {
   points_awarded: number;
 }
 
+interface RoundRequest {
+  mode: GameMode;
+  difficulty: Difficulty;
+  dateKey: string | null;
+  /** Categories the round may use. */
+  allowed: readonly Category[];
+  /** The day's shared questions (daily mode only). */
+  dailyIds: string[];
+}
+
+/** After this long, a player who is waiting for new questions gets an answer instead of another Gemini attempt. */
+const GENERATION_LIMIT_MS = 30_000;
+
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -72,11 +87,13 @@ export class GameService {
   private readonly db: Db;
   private readonly questions: QuestionService;
   private readonly settings: SettingsService;
+  private readonly supply: QuestionSupply;
 
-  constructor(db: Db, questions: QuestionService, settings: SettingsService) {
+  constructor(db: Db, questions: QuestionService, settings: SettingsService, supply: QuestionSupply) {
     this.db = db;
     this.questions = questions;
     this.settings = settings;
+    this.supply = supply;
   }
 
   /** Categories with enough active questions for a whole round. Players only see these. */
@@ -86,66 +103,178 @@ export class GameService {
     return CATEGORIES.filter((category) => (counts.get(category) ?? 0) >= GAME_RULES.questionsPerRound);
   }
 
-  /** Picks the round's questions on the server and stores the session. Answers are never sent. */
+  /**
+   * Picks the round's questions on the server and stores the session. Answers are never sent.
+   * A player never gets a question twice: when too few unseen ones are left, Gemini writes more first.
+   */
   async startSession(
     userId: string,
     input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[] },
   ): Promise<GameSessionStart> {
-    let bank = await this.questions.getActive();
-    if (bank.length < GAME_RULES.questionsPerRound) throw new Error('The question bank has too few active questions.');
+    const startedAt = Date.now();
+    if ((await this.questions.getActive()).length < GAME_RULES.questionsPerRound) {
+      throw new Error('The question bank has too few active questions.');
+    }
     // Categories still being filled stay out of every round until they are ready.
     const ready = await this.availableCategories();
-    if (ready.length > 0) bank = bank.filter((question) => ready.includes(question.category));
-
-    let difficulty: Difficulty = input.difficulty ?? 'medium';
-    let dateKey: string | null = null;
-    let random: () => number = Math.random;
-    let avoidIds: string[] = [];
+    const round: RoundRequest = {
+      mode: input.mode,
+      difficulty: input.difficulty ?? 'medium',
+      dateKey: null,
+      allowed: ready.length > 0 ? ready : CATEGORIES,
+      dailyIds: [],
+    };
     let categories: Category[] | null = null;
 
     if (input.mode === 'daily') {
-      dateKey = resolveDailyDateKey(input.dateKey);
-      difficulty = DAILY_DIFFICULTY;
-      random = mulberry32(dailySeed(dateKey));
-    } else {
+      round.dateKey = resolveDailyDateKey(input.dateKey);
+      round.difficulty = DAILY_DIFFICULTY;
+      round.dailyIds = await this.dailySet(round.dateKey, round.allowed);
+    } else if (input.categories) {
       // Only the categories the player picked. The daily challenge ignores this: everyone gets the same questions.
-      if (input.categories) {
-        const picked = ready.filter((category) => input.categories?.includes(category));
-        if (picked.length === 0) throw badRequest('Those categories are not available right now. Please pick others.');
-        if (picked.length < ready.length) {
-          categories = picked;
-          bank = bank.filter((question) => picked.includes(question.category));
-        }
-      }
-      // Avoid repeating the previous classic round's questions.
-      const { rows } = await this.db.query<{ question_ids: string[] }>(
-        `SELECT question_ids FROM game_sessions WHERE user_id = $1 AND mode = 'classic' ORDER BY started_at DESC LIMIT 1`,
-        [userId],
-      );
-      avoidIds = rows[0]?.question_ids ?? [];
+      const picked = ready.filter((category) => input.categories?.includes(category));
+      if (picked.length === 0) throw badRequest('Those categories are not available right now. Please pick others.');
+      if (picked.length < ready.length) categories = picked;
+      round.allowed = picked;
     }
 
     const timing = await this.settings.getTiming();
-    const selected = new QuestionManager(bank, random).buildSession({ difficulty, avoidIds });
-    const { rows } = await this.db.query<{ id: string }>(
-      `INSERT INTO game_sessions (user_id, mode, difficulty, date_key, question_ids, served_options, question_seconds)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [userId, input.mode, difficulty, dateKey, selected.map((q) => q.id), JSON.stringify(selected.map((q) => q.options)), timing.questionSeconds],
-    );
+    for (;;) {
+      const { started, needs } = await this.reserveRound(userId, round, timing.questionSeconds);
+      if (started) {
+        // Prepare the next round in the background, so the player rarely has to wait for Gemini.
+        if (needs.length > 0) void this.supply.create(needs);
+        return {
+          sessionId: started.sessionId,
+          mode: round.mode,
+          difficulty: round.difficulty,
+          dateKey: round.dateKey,
+          categories,
+          secondsPerQuestion: timing.questionSeconds,
+          // Every memory question uses the same memorize time, whatever is stored per question.
+          questions: started.questions.map((question) => {
+            const pub = toPublicQuestion(question);
+            return pub.memorize ? { ...pub, memorize: { ...pub.memorize, durationMs: Math.round(timing.memorizeSeconds * 1000) } } : pub;
+          }),
+        };
+      }
+      const added = Date.now() - startedAt < GENERATION_LIMIT_MS ? await this.supply.create(needs) : 0;
+      if (added === 0) throw this.noNewQuestions(needs.length > 0);
+    }
+  }
 
-    return {
-      sessionId: rows[0].id,
-      mode: input.mode,
-      difficulty,
-      dateKey,
-      categories,
-      secondsPerQuestion: timing.questionSeconds,
-      // Every memory question uses the same memorize time, whatever is stored per question.
-      questions: selected.map((question) => {
-        const pub = toPublicQuestion(question);
-        return pub.memorize ? { ...pub, memorize: { ...pub.memorize, durationMs: Math.round(timing.memorizeSeconds * 1000) } } : pub;
-      }),
-    };
+  /**
+   * Stores a round made only of questions this player has never been given, and marks them as seen.
+   * `needs` lists what Gemini should write: for this round if it could not start, otherwise for the next one.
+   */
+  private async reserveRound(
+    userId: string,
+    round: RoundRequest,
+    questionSeconds: number,
+  ): Promise<{ started: { sessionId: string; questions: Question[] } | null; needs: SupplyRequest[] }> {
+    const bank = (await this.questions.getActive()).filter((question) => round.allowed.includes(question.category));
+    return withTransaction(this.db, async (client) => {
+      // One round at a time per player, so two open tabs cannot be given the same questions.
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+      const seenRows = await client.query<{ question_id: string }>('SELECT question_id FROM user_seen_questions WHERE user_id = $1', [userId]);
+      const seen = new Set(seenRows.rows.map((row) => row.question_id));
+      const unseen = bank.filter((question) => !seen.has(question.id));
+      if (unseen.length < GAME_RULES.questionsPerRound) return { started: null, needs: this.shortages(unseen, round) };
+
+      // Classic rounds leave current daily questions for the daily challenge while there are others.
+      const dailyRows = await client.query<{ id: string }>(
+        `SELECT unnest(question_ids) AS id FROM daily_sets WHERE date_key >= (now() AT TIME ZONE 'UTC')::date - 1`,
+      );
+      const heldForDaily = new Set(dailyRows.rows.map((row) => row.id));
+      const selected =
+        round.mode === 'daily'
+          ? await this.fillDailyRound(round.dailyIds, unseen, heldForDaily)
+          : new QuestionManager(unseen).buildSession({ difficulty: round.difficulty, avoidIds: [...heldForDaily] });
+
+      const ids = selected.map((question) => question.id);
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO game_sessions (user_id, mode, difficulty, date_key, question_ids, served_options, question_seconds)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [userId, round.mode, round.difficulty, round.dateKey, ids, JSON.stringify(selected.map((question) => question.options)), questionSeconds],
+      );
+      await client.query('INSERT INTO user_seen_questions (user_id, question_id, session_id) SELECT $1, unnest($2::text[]), $3', [
+        userId,
+        ids,
+        rows[0].id,
+      ]);
+      const left = unseen.filter((question) => !ids.includes(question.id) && !heldForDaily.has(question.id));
+      return { started: { sessionId: rows[0].id, questions: selected }, needs: this.shortages(left, round) };
+    });
+  }
+
+  /** The day's shared questions, with any this player already had swapped for unseen ones (same difficulty if possible). */
+  private async fillDailyRound(dailyIds: string[], unseen: Question[], heldForDaily: ReadonlySet<string>): Promise<Question[]> {
+    const byId = new Map(unseen.map((question) => [question.id, question]));
+    const selected: Question[] = [];
+    const missing: Difficulty[] = [];
+    for (const id of dailyIds) {
+      const question = byId.get(id);
+      if (question) selected.push(question);
+      else missing.push((await this.questions.getById(id))?.difficulty ?? DAILY_DIFFICULTY);
+    }
+    const spare = shuffle(unseen.filter((question) => !dailyIds.includes(question.id))).sort(
+      (a, b) => Number(heldForDaily.has(a.id)) - Number(heldForDaily.has(b.id)),
+    );
+    for (const difficulty of missing) {
+      const index = Math.max(spare.findIndex((question) => question.difficulty === difficulty), 0);
+      selected.push(...spare.splice(index, 1));
+    }
+    return selected
+      .sort((a, b) => DIFFICULTY_ORDER.indexOf(a.difficulty) - DIFFICULTY_ORDER.indexOf(b.difficulty))
+      .map((question) => ({ ...question, options: shuffle(question.options) as Question['options'] }));
+  }
+
+  /** The day's questions, chosen once and stored. Prefers questions nobody has been given yet. */
+  private async dailySet(dateKey: string, allowed: readonly Category[]): Promise<string[]> {
+    const load = async (): Promise<string[] | undefined> =>
+      (await this.db.query<{ question_ids: string[] }>('SELECT question_ids FROM daily_sets WHERE date_key = $1', [dateKey])).rows[0]?.question_ids;
+    const existing = await load();
+    if (existing) return existing;
+
+    const { rows } = await this.db.query<{ id: string }>(
+      'SELECT question_id AS id FROM user_seen_questions UNION SELECT unnest(question_ids) FROM daily_sets',
+    );
+    const used = new Set(rows.map((row) => row.id));
+    const bank = async (): Promise<Question[]> => (await this.questions.getActive()).filter((question) => allowed.includes(question.category));
+    const unused = (await bank()).filter((question) => !used.has(question.id));
+    if (unused.length < GAME_RULES.questionsPerRound) {
+      await this.supply.create(this.shortages(unused, { difficulty: DAILY_DIFFICULTY, allowed }));
+    }
+    const ids = new QuestionManager(await bank(), mulberry32(dailySeed(dateKey)))
+      .buildSession({ difficulty: DAILY_DIFFICULTY, avoidIds: [...used] })
+      .map((question) => question.id);
+    await this.db.query('INSERT INTO daily_sets (date_key, question_ids) VALUES ($1, $2) ON CONFLICT DO NOTHING', [dateKey, ids]);
+    // Another player may have created it at the same moment; everyone uses the stored one.
+    return (await load()) ?? ids;
+  }
+
+  /** What to generate so that `pool` covers one round, spread over the categories with the fewest questions left. */
+  private shortages(pool: readonly Question[], { difficulty, allowed }: Pick<RoundRequest, 'difficulty' | 'allowed'>): SupplyRequest[] {
+    const plan = DIFFICULTY_PLAN[difficulty];
+    const writable = allowed.filter((category) => AI_CATEGORIES.includes(category));
+    return DIFFICULTY_ORDER.flatMap((level) => {
+      const inLevel = pool.filter((question) => question.difficulty === level);
+      const missing = plan[level] - inLevel.length;
+      if (missing <= 0) return [];
+      const left = (category: Category): number => inLevel.filter((question) => question.category === category).length;
+      return shuffle(writable)
+        .sort((a, b) => left(a) - left(b))
+        .slice(0, Math.ceil(missing / 5))
+        .map((category) => ({ category, difficulty: level }));
+    });
+  }
+
+  private noNewQuestions(canGenerate: boolean): HttpError {
+    const message =
+      canGenerate && this.supply.enabled
+        ? 'You have played every question here, and new ones could not be created just now. Please try again in a minute.'
+        : 'You have played every question here. Please choose other categories, or come back later for new ones.';
+    return new HttpError(503, 'no_new_questions', message);
   }
 
   /** Validates and scores one answer. Answers must arrive in order, once each. */
@@ -293,11 +422,22 @@ export class GameService {
   }
 
   async abandonSession(userId: string, sessionId: string): Promise<void> {
-    const { rowCount } = await this.db.query(
-      `UPDATE game_sessions SET status = 'abandoned', completed_at = now() WHERE id = $1 AND user_id = $2 AND status = 'active'`,
-      [sessionId, userId],
-    );
-    if (!rowCount) {
+    const abandoned = await withTransaction(this.db, async (client) => {
+      const { rows } = await client.query<{ question_ids: string[]; answered: number }>(
+        `UPDATE game_sessions SET status = 'abandoned', completed_at = now() WHERE id = $1 AND user_id = $2 AND status = 'active'
+         RETURNING question_ids, correct + incorrect + unanswered AS answered`,
+        [sessionId, userId],
+      );
+      if (!rows[0]) return false;
+      // Questions after the one on screen were never shown, so the player may still get them later.
+      await client.query('DELETE FROM user_seen_questions WHERE user_id = $1 AND session_id = $2 AND question_id = ANY($3)', [
+        userId,
+        sessionId,
+        rows[0].question_ids.slice(rows[0].answered + 1),
+      ]);
+      return true;
+    });
+    if (!abandoned) {
       const exists = await this.db.query('SELECT 1 FROM game_sessions WHERE id = $1 AND user_id = $2', [sessionId, userId]);
       if (!exists.rowCount) throw notFound('Game not found.');
     }

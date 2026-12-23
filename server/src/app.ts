@@ -18,6 +18,7 @@ import { gameRoutes } from './routes/games';
 import { leaderboardRoutes } from './routes/leaderboard';
 import { adminRoutes } from './routes/admin';
 import { GeminiClient, type JsonGenerator } from './ai/gemini';
+import { QuestionSupply } from './services/questionSupply';
 import { SettingsService } from './services/settingsService';
 import { AdminQuestionService } from './services/adminQuestionService';
 import { AdminUserService } from './services/adminUserService';
@@ -68,14 +69,16 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
   const generator =
     questionGenerator !== undefined ? questionGenerator : config.geminiApiKey ? new GeminiClient(config.geminiApiKey) : null;
   const settings = new SettingsService(db, { questionSeconds: config.questionSeconds, memorizeSeconds: config.memorizeSeconds });
+  const adminQuestions = new AdminQuestionService(db, questions, generator, settings);
+  const supply = new QuestionSupply(adminQuestions, [config.geminiDefaultModel, ...config.geminiModels], (message) => app.log.info(message));
   const deps: AppDeps = {
     config,
     db,
     tokens: new TokenService(config.jwtSecret, config.accessTokenTtlSeconds, config.refreshTokenTtlDays),
     questions,
     settings,
-    games: new GameService(db, questions, settings),
-    adminQuestions: new AdminQuestionService(db, questions, generator, settings),
+    games: new GameService(db, questions, settings, supply),
+    adminQuestions,
     adminUsers: new AdminUserService(db),
     verifyGoogle: verifyGoogle ?? createGoogleVerifier(config.googleClientId),
   };

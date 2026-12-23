@@ -246,7 +246,7 @@ export async function getProfile(db: Queryable, userId: string): Promise<Profile
   };
 }
 
-/** Deletes progress (stats, achievements, daily records, game history). Keeps the account and settings. */
+/** Deletes progress (stats, achievements, daily records, game history). Keeps the account, settings and the list of seen questions. */
 export async function resetProgress(db: Queryable, userId: string): Promise<void> {
   await db.query('DELETE FROM user_achievements WHERE user_id = $1', [userId]);
   await db.query('DELETE FROM daily_challenges WHERE user_id = $1', [userId]);
