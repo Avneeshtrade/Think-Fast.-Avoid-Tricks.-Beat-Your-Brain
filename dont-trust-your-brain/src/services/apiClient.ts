@@ -39,6 +39,8 @@ const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')}/api
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Gemini can take a while; the server itself gives up after 60 seconds. */
 const AI_TIMEOUT_MS = 70_000;
+/** Starting a round is normally instant, but waits for Gemini when the player has no unseen questions left. */
+const START_TIMEOUT_MS = 120_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -189,7 +191,7 @@ export const api = {
   categories: async (): Promise<Category[]> => (await request<{ categories: Category[] }>('/games/categories', { auth: true })).categories,
   /** `categories` limits a classic round to those categories; leave it out for all of them. */
   startGame: (mode: GameMode, difficulty: Difficulty, dateKey: string, categories?: Category[]) =>
-    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey, categories }, auth: true }),
+    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey, categories }, auth: true, timeoutMs: START_TIMEOUT_MS }),
   submitAnswer: (sessionId: string, submission: AnswerSubmission) =>
     request<AnswerFeedback>(`/games/${sessionId}/answers`, { method: 'POST', body: submission, auth: true }),
   completeGame: (sessionId: string) => request<GameCompletion>(`/games/${sessionId}/complete`, { method: 'POST', auth: true }),

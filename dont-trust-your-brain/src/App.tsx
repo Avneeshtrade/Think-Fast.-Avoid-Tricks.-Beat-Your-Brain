@@ -178,7 +178,7 @@ export default function App() {
       break;
     case 'result':
       content = (
-        <Result summary={game.lastSummary} bestScore={game.bestScore} onPlayAgain={() => void handlePlayAgain()} onHome={goHome} />
+        <Result summary={game.lastSummary} bestScore={game.bestScore} starting={game.starting} onPlayAgain={() => void handlePlayAgain()} onHome={goHome} />
       );
       break;
     case 'how-to-play':

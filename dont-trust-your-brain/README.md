@@ -144,7 +144,8 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 - +100 per correct answer, plus +50 for every 3 correct in a row (a perfect round scores 1,150)
 - Difficulty ramps up within each round (Easy / Medium / Hard setting)
 - **Categories**: before a classic round, players choose one, several or all categories. A category is offered once it has 10 active questions. The choice is remembered in the browser
-- **Daily Challenge**: everyone gets the same questions on the same date (category choice does not apply)
+- **No repeats**: a player never gets the same question twice, even after *Reset progress*. When too few unseen questions are left, the server asks Gemini for more (needs `GEMINI_API_KEY`) and prepares the next round in the background. These questions are validated and checked for duplicates but **go live without admin review**. If none can be created, the player is asked to pick other categories or try again
+- **Daily Challenge**: everyone gets the same questions on the same date (category choice does not apply). A question the player already had is swapped for an unseen one
 - 7 achievements, lifetime stats, an all-time leaderboard and a daily leaderboard
 - Keyboard: `1–4` / `A–D` to answer, `Enter` to continue, `Esc` to pause
 
@@ -177,6 +178,7 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 The schema is in `server/src/db/migrations/`. Tables:
 - `users`, `refresh_tokens`, `blocked_logins`
 - `user_settings`, `user_stats`, `user_achievements`, `daily_challenges`
+- `user_seen_questions` (every question each player has been given) and `daily_sets` (each day's shared questions)
 - `questions`, which includes the source (seed / AI / manual) and review status
 - `game_sessions` and `game_answers`: every answer of every round is stored
 

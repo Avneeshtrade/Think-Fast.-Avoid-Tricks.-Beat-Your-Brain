@@ -108,7 +108,7 @@ function GeneratePanel({ ai, run }: { ai: AiConfig; run: GenerationRun }) {
   return (
     <section className="card">
       <h2>Generate for one category</h2>
-      <p className="muted">New questions are saved as drafts. Players only see them after you review and approve them.</p>
+      <p className="muted">New questions are saved as drafts. Players only see them after you review and approve them. Questions the game creates by itself, when a player has run out, go live without review.</p>
       <div className="admin-form">
         <label className="field">
           <span>Category</span>

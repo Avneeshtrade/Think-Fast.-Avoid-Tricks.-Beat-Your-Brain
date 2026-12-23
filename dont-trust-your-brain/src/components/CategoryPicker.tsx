@@ -100,7 +100,7 @@ export function CategoryPicker({ initial, starting, onStart, onClose }: Category
           onClick={() => onStart(allSelected ? null : options.filter((category) => selected.has(category)))}
         >
           {starting ? <span className="spinner spinner--small" aria-hidden="true" /> : <Play size={20} aria-hidden="true" />}
-          {starting ? 'Loading questions…' : 'Start Game'}
+          {starting ? 'Preparing new questions…' : 'Start Game'}
         </button>
       }
     >
