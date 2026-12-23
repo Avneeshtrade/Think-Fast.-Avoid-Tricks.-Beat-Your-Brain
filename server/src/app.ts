@@ -20,6 +20,8 @@ import { adminRoutes } from './routes/admin';
 import { GeminiClient, type JsonGenerator } from './ai/gemini';
 import { SettingsService } from './services/settingsService';
 import { AdminQuestionService } from './services/adminQuestionService';
+import { AdminUserService } from './services/adminUserService';
+import { findUserById } from './services/userService';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -41,6 +43,7 @@ export interface AppDeps {
   settings: SettingsService;
   games: GameService;
   adminQuestions: AdminQuestionService;
+  adminUsers: AdminUserService;
   verifyGoogle: GoogleVerifier;
 }
 
@@ -73,6 +76,7 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
     settings,
     games: new GameService(db, questions, settings),
     adminQuestions: new AdminQuestionService(db, questions, generator, settings),
+    adminUsers: new AdminUserService(db),
     verifyGoogle: verifyGoogle ?? createGoogleVerifier(config.googleClientId),
   };
   app.decorate('deps', deps);
@@ -98,6 +102,9 @@ export async function buildApp({ config, db, verifyGoogle, questionGenerator, lo
     const token = readBearer(request);
     if (!token) throw unauthorized();
     const claims = await deps.tokens.verifyAccessToken(token);
+    // Checked on every request, so blocking or deleting an account works at once, not when its token expires.
+    const user = await findUserById(db, claims.sub);
+    if (!user || user.blocked_at) throw unauthorized('This account is no longer available.');
     request.userId = claims.sub;
   });
 

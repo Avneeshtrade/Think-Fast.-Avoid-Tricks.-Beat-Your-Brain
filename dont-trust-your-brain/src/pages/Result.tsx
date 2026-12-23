@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Flame, Home as HomeIcon, ListChecks, RotateCcw, Sparkles, Target, Trophy, XCircle } from 'lucide-react';
 import { AchievementIcon } from '../components/AchievementIcon';
+import { AdSlot } from '../components/AdSlot';
 import { Modal } from '../components/Modal';
 import { QuestionCard } from '../components/QuestionCard';
+import { GuideLinks } from '../components/SiteLinks';
 import type { ResultSummary } from '../hooks/useGame';
 import { ACHIEVEMENTS, getPerformanceMessage } from '../services/progressService';
 import { audioService } from '../services/audioService';
@@ -122,6 +124,10 @@ export function Result({ summary, bestScore, onPlayAgain, onHome }: ResultProps)
           <HomeIcon size={20} aria-hidden="true" /> Back to Home
         </button>
       </nav>
+
+      {/* The guide links also keep the ad well away from the buttons above. */}
+      <GuideLinks title="Sharpen up before the next round" limit={3} />
+      <AdSlot />
 
       <Modal open={reviewOpen} title="Review Answers" onClose={() => setReviewOpen(false)} size="large">
         <div className="review-list">

@@ -2130,3 +2130,112 @@ code {
     grid-template-columns: repeat(4, 1fr);
   }
 }
+
+/* =========================================================================
+   Website links & ads
+   ========================================================================= */
+
+.guide-links ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.guide-links li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.guide-links a {
+  display: block;
+  padding: 4px 0;
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.guide-links span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.site-footer {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 18px max(24px, env(safe-area-inset-bottom));
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 18px;
+}
+
+.site-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.ad-slot {
+  min-height: 120px;
+  margin-top: 24px;
+}
+
+.ad-slot > span {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* ---------- Admin: users ---------- */
+
+.segmented--five {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+@media (max-width: 560px) {
+  .segmented--five {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .segmented--five > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.admin-filters.admin-filters--users {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
+.admin-user__name,
+.admin-user__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-user__name strong,
+.admin-user__email {
+  overflow-wrap: anywhere;
+}
+
+.admin-user__actions {
+  margin-top: 10px;
+}
+
+.admin-user__check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.admin-user__check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--purple);
+}

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { CategoryPicker } from './components/CategoryPicker';
+import { SiteFooter } from './components/SiteLinks';
 import { useAuth } from './hooks/useAuth';
 import { useGame } from './hooks/useGame';
 import { Admin } from './pages/Admin';
@@ -185,7 +186,7 @@ export default function App() {
       break;
     case 'admin':
       // Admin-only; the backend re-checks the role on every request.
-      content = auth.status === 'loading' ? homePage : auth.user?.role === 'admin' ? <Admin onBack={goHome} onTimingSaved={(timing) => auth.setSecondsPerQuestion(timing.questionSeconds)} /> : homePage;
+      content = auth.status === 'loading' ? homePage : auth.user?.role === 'admin' ? <Admin currentUserId={auth.user.id} onBack={goHome} onTimingSaved={(timing) => auth.setSecondsPerQuestion(timing.questionSeconds)} /> : homePage;
       break;
     case 'leaderboard':
       content = <Leaderboard onBack={goHome} />;
@@ -234,6 +235,7 @@ export default function App() {
       )}
       <div className="app__content" key={page}>
         {content}
+        {page !== 'game' && <SiteFooter />}
       </div>
       {pickerOpen && (
         <CategoryPicker

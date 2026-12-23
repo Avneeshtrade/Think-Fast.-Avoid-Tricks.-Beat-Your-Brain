@@ -5,6 +5,7 @@ import { Header } from '../components/Header';
 import { NumberField } from '../components/NumberField';
 import { QuestionEditor } from '../components/QuestionEditor';
 import { TimingSettings } from '../components/TimingSettings';
+import { UserManagement } from '../components/UserManagement';
 import { CATEGORY_LABELS, DIFFICULTY_LABELS, DIFFICULTY_ORDER } from '../game/config/gameConfig';
 import type {
   AdminQuestion,
@@ -20,11 +21,12 @@ import { useGenerationRun, type GenerationRun } from '../hooks/useGenerationRun'
 import { api } from '../services/apiClient';
 
 interface AdminProps {
+  currentUserId: string;
   onBack: () => void;
   onTimingSaved: (timing: GameTiming) => void;
 }
 
-type Tab = 'generate' | 'review' | 'all' | 'settings';
+type Tab = 'generate' | 'review' | 'all' | 'settings' | 'users';
 const PAGE_SIZE = 20;
 
 function errorText(error: unknown): string {
@@ -414,8 +416,8 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
 // Page
 // ---------------------------------------------------------------------------
 
-/** Admin console: generate questions with Gemini, review drafts, manage the question bank. */
-export function Admin({ onBack, onTimingSaved }: AdminProps) {
+/** Admin console: generate questions with Gemini, review drafts, manage the question bank and users. */
+export function Admin({ currentUserId, onBack, onTimingSaved }: AdminProps) {
   const [tab, setTab] = useState<Tab>('generate');
   const [ai, setAi] = useState<AiConfig | null>(null);
   const [stats, setStats] = useState<AdminQuestionStats | null>(null);
@@ -455,7 +457,7 @@ export function Admin({ onBack, onTimingSaved }: AdminProps) {
 
   return (
     <main className="page info-page admin-page">
-      <Header title="Admin" subtitle="Question bank & AI generation" onBack={onBack} />
+      <Header title="Admin" subtitle="Questions, users & settings" onBack={onBack} />
 
       {stats && (
         <section className="stats-grid" aria-label="Question bank">
@@ -474,7 +476,7 @@ export function Admin({ onBack, onTimingSaved }: AdminProps) {
         </section>
       )}
 
-      <div className="segmented segmented--four" role="tablist" aria-label="Admin sections">
+      <div className="segmented segmented--five" role="tablist" aria-label="Admin sections">
         <button type="button" role="tab" aria-selected={tab === 'generate'} className={`segmented__option ${tab === 'generate' ? 'is-active' : ''}`} onClick={() => setTab('generate')}>
           Generate
         </button>
@@ -486,6 +488,9 @@ export function Admin({ onBack, onTimingSaved }: AdminProps) {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'settings'} className={`segmented__option ${tab === 'settings' ? 'is-active' : ''}`} onClick={() => setTab('settings')}>
           Settings
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'users'} className={`segmented__option ${tab === 'users' ? 'is-active' : ''}`} onClick={() => setTab('users')}>
+          Users
         </button>
       </div>
 
@@ -509,6 +514,8 @@ export function Admin({ onBack, onTimingSaved }: AdminProps) {
       {tab === 'review' && <QuestionList mode="review" refreshKey={refreshKey} onChanged={refresh} />}
 
       {tab === 'settings' && <TimingSettings onSaved={onTimingSaved} />}
+
+      {tab === 'users' && <UserManagement currentUserId={currentUserId} />}
 
       {tab === 'all' && (
         <>

@@ -381,3 +381,32 @@ export interface GenerateQuestionsResponse {
   created: AdminQuestion[];
   rejected: { text: string; reason: string }[];
 }
+
+// ---------------------------------------------------------------------------
+// Admin: user accounts
+// ---------------------------------------------------------------------------
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: UserRole;
+  isBlocked: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+  gamesPlayed: number;
+  bestScore: number;
+}
+
+export interface AdminUserList {
+  items: AdminUser[];
+  total: number;
+}
+
+/** A deleted account whose email may not register again. */
+export interface BlockedLogin {
+  id: string;
+  email: string;
+  blockedAt: string;
+}

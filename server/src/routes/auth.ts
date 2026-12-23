@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { withTransaction } from '../db/pool';
-import { badRequest, unauthorized } from '../errors';
+import { badRequest, forbidden, unauthorized } from '../errors';
 import { getDummyHash, hashPassword, validatePasswordStrength, verifyPassword } from '../auth/password';
 import {
   applyAdminEmails,
@@ -13,6 +13,7 @@ import {
   touchLogin,
   type UserRow,
 } from '../services/userService';
+import { assertLoginAllowed } from '../services/adminUserService';
 import type { AuthConfig, AuthResponse } from '../shared/types';
 
 export const REFRESH_COOKIE = 'dtby_refresh';
@@ -51,6 +52,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   };
 
   const issueSession = async (request: FastifyRequest, reply: FastifyReply, signedIn: UserRow): Promise<AuthResponse> => {
+    if (signedIn.blocked_at) throw forbidden('This account has been blocked by an administrator.');
     const user = await applyAdminEmails(db, signedIn, config.adminEmails);
     const refresh = await tokens.issueRefreshToken(db, user.id, request.headers['user-agent']);
     setRefreshCookie(reply, refresh.token, refresh.expiresAt);
@@ -90,7 +92,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (weak) throw badRequest(weak);
       const name = cleanDisplayName(displayName, email);
       const passwordHash = await hashPassword(password);
-      const user = await withTransaction(db, (client) => createPasswordUser(client, email, name, passwordHash));
+      const user = await withTransaction(db, async (client) => {
+        await assertLoginAllowed(client, email);
+        return createPasswordUser(client, email, name, passwordHash);
+      });
       reply.status(201);
       return issueSession(request, reply, user);
     },
@@ -141,7 +146,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       const google = await verifyGoogle(request.body.credential);
-      const user = await withTransaction(db, (client) => findOrCreateGoogleUser(client, google));
+      const user = await withTransaction(db, async (client) => {
+        await assertLoginAllowed(client, google.email, google.sub);
+        return findOrCreateGoogleUser(client, google);
+      });
       return issueSession(request, reply, user);
     },
   );
@@ -156,6 +164,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw unauthorized('Session expired. Please log in again.');
     }
     const found = await findUserById(db, rotated.userId);
+    if (found?.blocked_at) {
+      await tokens.revokeAllForUser(db, found.id);
+      clearRefreshCookie(reply);
+      throw unauthorized('This account has been blocked by an administrator.');
+    }
     const user = found ? await applyAdminEmails(db, found, config.adminEmails) : null;
     if (!user) {
       clearRefreshCookie(reply);

@@ -129,6 +129,7 @@ Models offered by default: `gemini-3.5-flash-lite` (default), `gemini-3.8-flash`
 - **Generate**: choose a category, a difficulty, how many questions (up to 1,000 per run, sent to Gemini in batches of 10), a model, and an optional topic (for example "space" or "cricket"). Gemini returns structured JSON. The server rejects anything invalid (wrong option count, answer not among the options, too long) and any duplicate of an existing question. Valid questions are saved as **pending drafts**.
 - **Review**: edit drafts (text, options, correct answer, explanation, memorize content), then **Approve** to publish or **Delete** to discard. **Approve all** publishes every draft at once, or every draft in the chosen category. **Pending drafts are never served to players.**
 - **Settings**: change the seconds to answer a question and the seconds to memorize. Saved in the database and used by every new game at once, with no restart or redeploy. Saved values replace `QUESTION_SECONDS` and `MEMORIZE_SECONDS` from `.env`.
+- **Users**: search accounts, **Block** or **Unblock** them, or **Delete** them. Blocking signs the player out at once, stops them logging in and hides them from the leaderboard; their data is kept. Deleting erases the account and all its games. By default it also stops that email and Google account from registering again (undo this under *Deleted and blocked*). You cannot block or delete yourself or another admin.
 - **All questions**: search and filter the whole bank, see how often each question was played and how many players got it right, switch questions on or off, edit them, or add one by hand.
 
 AI generation covers the text categories: math, logic, memory, general knowledge, word puzzles, unexpected questions, science, history, geography, sports, technology, movies & music, animals & nature, and food & cooking. The last eight start empty. Visual Observation and Optical Illusion questions are drawn by the game engine, so they are hand-made.
@@ -164,6 +165,8 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 | `POST /api/games/:id/complete` | JWT | Finish → result, stats, achievements, best score |
 | `POST /api/games/:id/abandon` · `GET /api/games` · `GET /api/games/:id` | JWT | Quit a round, game history, game review |
 | `GET /api/leaderboard?scope=all\|daily` | optional | Top 20, plus your own rank when signed in |
+| `GET /api/admin/users` · `POST /api/admin/users/:id/blocked` · `DELETE /api/admin/users/:id?blockLogin=true\|false` | admin | List, block or unblock, delete users |
+| `GET /api/admin/blocked-logins` · `DELETE /api/admin/blocked-logins/:id` | admin | Emails of deleted users that may not register; allow one again |
 | `GET/PUT /api/admin/settings` | admin | Read or change the question timing |
 | `GET/POST/PUT/DELETE /api/admin/questions…` | admin | Manage the question bank |
 | `POST /api/admin/questions/approve-all` | admin | Publish all drafts (optional `category`) |
@@ -172,7 +175,7 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 ## Database
 
 The schema is in `server/src/db/migrations/`. Tables:
-- `users`, `refresh_tokens`
+- `users`, `refresh_tokens`, `blocked_logins`
 - `user_settings`, `user_stats`, `user_achievements`, `daily_challenges`
 - `questions`, which includes the source (seed / AI / manual) and review status
 - `game_sessions` and `game_answers`: every answer of every round is stored
@@ -193,5 +196,27 @@ The schema is in `server/src/db/migrations/`. Tables:
    - `SERVE_FRONTEND=true`, so the backend also serves `dist/`, giving one server on one origin
    - `CORS_ORIGIN`, only if the frontend is hosted elsewhere
 3. `cd server && npm start`. Put it behind HTTPS: the refresh cookie is `Secure` in production.
+
+## Website pages and Google AdSense
+
+`npm run build` also creates `about.html`, `contact.html`, `privacy.html`, `terms.html`, `guides.html` and the guide articles, plus `robots.txt`, `sitemap.xml` and `ads.txt`. Edit the text in `site/pages/`; add a page in `site/pages.ts`.
+
+All settings are in `site.config.json`. Rebuild and redeploy after changing it.
+
+| Setting | Value |
+| --- | --- |
+| `siteUrl` | Your live address, for example `https://www.example.com` |
+| `ownerName`, `contactEmail` | Shown publicly on the About, Contact, Privacy and Terms pages |
+| `adsense.publisherId` | `pub-` and 16 digits. Adds the ownership tag and `ads.txt`, and loads AdSense on the guide pages |
+| `adsense.articleSlot` | Number of the display ad unit for guide pages |
+| `adsense.resultSlot` | Optional: number of the ad unit below the results screen |
+
+1. Fill in `siteUrl`, `ownerName` and `contactEmail`, build and deploy on your own domain with HTTPS.
+2. Sign up at https://adsense.google.com, add the site, put your publisher ID in `publisherId`, then build and deploy again.
+3. In AdSense, verify ownership (choose the meta tag or ads.txt method) and request a review.
+4. In AdSense, open **Privacy & messaging** and publish the European regulations message.
+5. After approval, create display ad units, fill in the slot numbers, then build and deploy.
+
+Ads never load on the game screen. If you use `resultSlot`, keep **Auto ads off** in AdSense: the ad script stays loaded when a player starts the next round, and Auto ads could then appear over the game. Never click your own ads.
 
 LocalStorage keeps a cached copy of settings and stats (`dtby_settings`, `dtby_player_stats` and so on), so the home screen loads instantly. The backend is the source of truth.
