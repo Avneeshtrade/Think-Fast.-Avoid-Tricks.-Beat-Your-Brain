@@ -2,12 +2,15 @@ import type {
   AdminQuestion,
   AdminQuestionList,
   AdminQuestionStats,
+  AdminUser,
+  AdminUserList,
   AiConfig,
   AnswerFeedback,
   AnswerSubmission,
   ApiErrorBody,
   AuthConfig,
   AuthResponse,
+  BlockedLogin,
   Category,
   Difficulty,
   GameCompletion,
@@ -217,6 +220,16 @@ export const api = {
     setActive: (id: string, active: boolean) =>
       request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}/active`, { method: 'POST', body: { active }, auth: true }),
     remove: (id: string) => request<void>(`/admin/questions/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true }),
+    users: (filters: { status: string; search: string; limit: number; offset: number }) =>
+      request<AdminUserList>(
+        `/admin/users?${new URLSearchParams({ ...filters, limit: String(filters.limit), offset: String(filters.offset) }).toString()}`,
+        { auth: true },
+      ),
+    setUserBlocked: (id: string, blocked: boolean) =>
+      request<AdminUser>(`/admin/users/${id}/blocked`, { method: 'POST', body: { blocked }, auth: true }),
+    deleteUser: (id: string, blockLogin: boolean) => request<void>(`/admin/users/${id}?blockLogin=${blockLogin}`, { method: 'DELETE', auth: true }),
+    blockedLogins: () => request<BlockedLogin[]>('/admin/blocked-logins', { auth: true }),
+    allowLogin: (id: string) => request<void>(`/admin/blocked-logins/${id}`, { method: 'DELETE', auth: true }),
   },
 
   // ---- Leaderboard (public; includes "me" when logged in) ----

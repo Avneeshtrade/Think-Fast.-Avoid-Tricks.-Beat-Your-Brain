@@ -3,6 +3,7 @@ import { forbidden, badRequest } from '../errors';
 import { CATEGORIES, TIMING_LIMITS } from '../shared/rules';
 import { findUserById } from '../services/userService';
 import { AI_CATEGORIES, AI_MAX_PER_REQUEST, type ListFilters } from '../services/adminQuestionService';
+import type { UserFilters } from '../services/adminUserService';
 import type { AiConfig, Category, Difficulty, GameTiming, GenerateQuestionsRequest, QuestionDraft, QuestionSource } from '../shared/types';
 
 const CATEGORY_ENUM = CATEGORIES;
@@ -34,14 +35,15 @@ const draftSchema = {
 } as const;
 
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1, maxLength: 100 } } } as const;
+const uuidParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } } as const;
 
 /**
- * Admin-only endpoints for managing the question bank and generating new
- * questions with Gemini. The admin role is re-checked in the database on every
+ * Admin-only endpoints for managing the question bank, generating new
+ * questions with Gemini and managing user accounts. The admin role is re-checked in the database on every
  * request, so revoking a role takes effect immediately.
  */
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
-  const { db, config, adminQuestions, settings } = app.deps;
+  const { db, config, adminQuestions, adminUsers, settings } = app.deps;
 
   app.addHook('preHandler', app.authenticate);
   app.addHook('preHandler', async (request: FastifyRequest) => {
@@ -69,6 +71,58 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request) => settings.saveTiming(request.body, request.userId as string),
   );
+
+  // ---- Users ----
+  app.get<{ Querystring: Partial<UserFilters> }>(
+    '/users',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['all', 'active', 'blocked'], default: 'all' },
+            search: { type: 'string', maxLength: 100 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+            offset: { type: 'integer', minimum: 0, default: 0 },
+          },
+        },
+      },
+    },
+    async (request) => adminUsers.list({ ...request.query, limit: request.query.limit ?? 20, offset: request.query.offset ?? 0 }),
+  );
+
+  app.post<{ Params: { id: string }; Body: { blocked: boolean } }>(
+    '/users/:id/blocked',
+    {
+      schema: {
+        params: uuidParams,
+        body: { type: 'object', required: ['blocked'], additionalProperties: false, properties: { blocked: { type: 'boolean' } } },
+      },
+    },
+    async (request) => adminUsers.setBlocked(request.params.id, request.body.blocked, request.userId as string),
+  );
+
+  /** `blockLogin=true` also stops the email and Google account from registering again. */
+  app.delete<{ Params: { id: string }; Querystring: { blockLogin: boolean } }>(
+    '/users/:id',
+    {
+      schema: {
+        params: uuidParams,
+        querystring: { type: 'object', required: ['blockLogin'], properties: { blockLogin: { type: 'boolean' } } },
+      },
+    },
+    async (request, reply) => {
+      await adminUsers.remove(request.params.id, request.query.blockLogin, request.userId as string);
+      return reply.status(204).send();
+    },
+  );
+
+  app.get('/blocked-logins', async () => adminUsers.blockedLogins());
+
+  app.delete<{ Params: { id: string } }>('/blocked-logins/:id', { schema: { params: uuidParams } }, async (request, reply) => {
+    await adminUsers.allowLogin(request.params.id);
+    return reply.status(204).send();
+  });
 
   app.get('/ai/config', async (): Promise<AiConfig> => ({
     enabled: adminQuestions.aiEnabled,

@@ -22,10 +22,12 @@ export interface UserRow {
   google_sub: string | null;
   avatar_url: string | null;
   role: UserRole;
+  /** Set when an admin blocked the account. */
+  blocked_at: Date | null;
   created_at: Date;
 }
 
-const USER_COLUMNS = 'id, email, display_name, password_hash, google_sub, avatar_url, role, created_at';
+const USER_COLUMNS = 'id, email, display_name, password_hash, google_sub, avatar_url, role, blocked_at, created_at';
 
 export function toPublicUser(row: UserRow): PublicUser {
   return {

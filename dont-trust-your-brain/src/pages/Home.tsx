@@ -1,5 +1,6 @@
 import { BarChart3, BookOpen, ShieldCheck, Brain, CalendarDays, Gamepad2, LogIn, LogOut, Play, Settings as SettingsIcon, Trophy } from 'lucide-react';
 import { AchievementIcon } from '../components/AchievementIcon';
+import { GuideLinks } from '../components/SiteLinks';
 import { DIFFICULTY_LABELS } from '../game/config/gameConfig';
 import type { DailyChallengeRecord, PlayerStats, PublicUser, Settings, UnlockedAchievements } from '../game/types/game.types';
 import { ACHIEVEMENTS } from '../services/progressService';
@@ -162,6 +163,8 @@ export function Home({
           })}
         </ul>
       </section>
+
+      <GuideLinks title="Brain guides" />
     </main>
   );
 }

@@ -20,7 +20,7 @@ function toEntry(row: RankedRow, meId: string | null): LeaderboardEntry {
   };
 }
 
-/** All-time leaderboard uses each player's best score; daily uses each player's best for that date. */
+/** All-time leaderboard uses each player's best score; daily uses each player's best for that date. Blocked players are left out. */
 export async function getLeaderboard(
   db: Db,
   scope: 'all' | 'daily',
@@ -34,14 +34,14 @@ export async function getLeaderboard(
           sql: `SELECT s.user_id, u.display_name, u.avatar_url, s.highest_score AS score,
                        RANK() OVER (ORDER BY s.highest_score DESC) AS rank, s.updated_at AS tiebreak
                 FROM user_stats s JOIN users u ON u.id = s.user_id
-                WHERE s.highest_score > 0`,
+                WHERE s.highest_score > 0 AND u.blocked_at IS NULL`,
           params: [] as unknown[],
         }
       : {
           sql: `SELECT d.user_id, u.display_name, u.avatar_url, d.best_score AS score,
                        RANK() OVER (ORDER BY d.best_score DESC) AS rank, d.updated_at AS tiebreak
                 FROM daily_challenges d JOIN users u ON u.id = d.user_id
-                WHERE d.date_key = $1 AND d.completed`,
+                WHERE d.date_key = $1 AND d.completed AND u.blocked_at IS NULL`,
           params: [dateKey] as unknown[],
         };
 
