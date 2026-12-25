@@ -6,6 +6,7 @@ import { useAuth } from './hooks/useAuth';
 import { useGame } from './hooks/useGame';
 import { Admin } from './pages/Admin';
 import { Auth } from './pages/Auth';
+import { Exams } from './pages/Exams';
 import { Home } from './pages/Home';
 import { HowToPlay } from './pages/HowToPlay';
 import { Leaderboard } from './pages/Leaderboard';
@@ -17,8 +18,8 @@ import { audioService } from './services/audioService';
 // Phaser (~1 MB) is only downloaded when the player first starts a round.
 const Game = lazy(() => import('./pages/Game'));
 
-type Page = 'home' | 'game' | 'result' | 'how-to-play' | 'settings' | 'leaderboard' | 'auth' | 'admin';
-const PAGES: readonly Page[] = ['home', 'game', 'result', 'how-to-play', 'settings', 'leaderboard', 'auth', 'admin'];
+type Page = 'home' | 'game' | 'result' | 'how-to-play' | 'settings' | 'leaderboard' | 'auth' | 'admin' | 'exams';
+const PAGES: readonly Page[] = ['home', 'game', 'result', 'how-to-play', 'settings', 'leaderboard', 'auth', 'admin', 'exams'];
 
 function pageFromHash(): Page {
   const value = window.location.hash.replace(/^#\/?/, '');
@@ -109,8 +110,17 @@ export default function App() {
     else navigate('auth');
   }, [auth.status, navigate]);
 
+  const handleExam = useCallback(
+    async (examId: string) => {
+      if (auth.status !== 'authenticated') navigate('auth');
+      else if (await startGame('exam', undefined, examId)) navigate('game');
+    },
+    [auth.status, startGame, navigate],
+  );
+
   const handlePlayAgain = useCallback(async () => {
-    if (await startGame(lastSummary?.result.mode ?? 'classic')) navigate('game', true);
+    const last = lastSummary?.result;
+    if (await startGame(last?.mode ?? 'classic', undefined, last?.exam?.examId)) navigate('game', true);
   }, [startGame, lastSummary, navigate]);
 
   const handleComplete = useCallback(async () => {
@@ -143,6 +153,7 @@ export default function App() {
       isDailyCompletedToday={game.isDailyCompletedToday}
       onStart={openPicker}
       onDaily={() => void handleStart('daily')}
+      onExams={() => navigate('exams')}
       onHowToPlay={() => navigate('how-to-play')}
       onSettings={() => navigate('settings')}
       onLeaderboard={() => navigate('leaderboard')}
@@ -178,8 +189,11 @@ export default function App() {
       break;
     case 'result':
       content = (
-        <Result summary={game.lastSummary} bestScore={game.bestScore} starting={game.starting} onPlayAgain={() => void handlePlayAgain()} onHome={goHome} />
+        <Result summary={game.lastSummary} bestScore={game.bestScore} starting={game.starting} onPlayAgain={() => void handlePlayAgain()} onHome={goHome} onExams={() => navigate('exams')} />
       );
+      break;
+    case 'exams':
+      content = <Exams starting={game.starting} signedIn={auth.status === 'authenticated'} onStart={(examId) => void handleExam(examId)} onBack={goHome} />;
       break;
     case 'how-to-play':
       content = <HowToPlay onBack={goHome} onStart={openPicker} secondsPerQuestion={auth.secondsPerQuestion} />;

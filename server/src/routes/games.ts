@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { CATEGORIES } from '../shared/rules';
+import { EXAMS } from '../shared/exams';
+import { PLAY_CATEGORIES } from '../shared/rules';
 import type { AnswerSubmission, Category, Difficulty, GameMode } from '../shared/types';
 
 const uuidParams = {
@@ -15,6 +16,7 @@ const uuidParams = {
  *  POST /games/:id/complete    finish → result, stats, achievements, best score
  *  POST /games/:id/abandon     quit a round
  *  GET  /games                 recent games
+ *  GET  /games/exams           exams with enough approved questions
  *  GET  /games/categories      categories a player can pick
  *  GET  /games/:id             full result of a finished game (for review)
  */
@@ -22,7 +24,7 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
   const { games } = app.deps;
   app.addHook('preHandler', app.authenticate);
 
-  app.post<{ Body: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[] } }>(
+  app.post<{ Body: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[]; examId?: string } }>(
     '/',
     {
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
@@ -32,10 +34,11 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
           required: ['mode'],
           additionalProperties: false,
           properties: {
-            mode: { type: 'string', enum: ['classic', 'daily'] },
+            mode: { type: 'string', enum: ['classic', 'daily', 'exam'] },
             difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] },
             dateKey: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
-            categories: { type: 'array', items: { type: 'string', enum: CATEGORIES }, minItems: 1, maxItems: CATEGORIES.length, uniqueItems: true },
+            categories: { type: 'array', items: { type: 'string', enum: PLAY_CATEGORIES }, minItems: 1, maxItems: PLAY_CATEGORIES.length, uniqueItems: true },
+            examId: { type: 'string', enum: EXAMS.map((exam) => exam.id) },
           },
         },
       },
@@ -80,6 +83,8 @@ export async function gameRoutes(app: FastifyInstance): Promise<void> {
     { schema: { querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 } } } } },
     async (request) => ({ games: await games.history(request.userId as string, request.query.limit ?? 20) }),
   );
+
+  app.get('/exams', async () => ({ examIds: await games.availableExams() }));
 
   app.get('/categories', async () => ({ categories: await games.availableCategories() }));
 

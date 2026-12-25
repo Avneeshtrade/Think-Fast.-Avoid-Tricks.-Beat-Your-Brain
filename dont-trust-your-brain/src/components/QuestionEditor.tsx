@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { CheckCircle2, Save, Trash2 } from 'lucide-react';
-import { CATEGORY_LABELS, DIFFICULTY_LABELS } from '../game/config/gameConfig';
+import { CATEGORY_LABELS, DIFFICULTY_LABELS, PLAY_CATEGORIES } from '../game/config/gameConfig';
 import type { AdminQuestion, Category, Difficulty, QuestionDraft } from '../game/types/game.types';
 import { normalizeDraft, validateQuestionDraft } from '../../shared/questionValidation';
 
-const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
+/** Exam questions belong to an exam, so a question cannot be moved in or out of that category. */
+const CATEGORIES = PLAY_CATEGORIES;
 const DIFFICULTIES = Object.keys(DIFFICULTY_LABELS) as Difficulty[];
 
 interface QuestionEditorProps {
@@ -38,6 +39,7 @@ export function QuestionEditor({ question, saving, onSave, onApprove, onDelete, 
   const [draft, setDraft] = useState<QuestionDraft>(() => toDraft(question));
   const [errors, setErrors] = useState<string[]>([]);
   const isPicture = Boolean(question?.visual);
+  const isExam = question?.category === 'exam';
 
   const set = <K extends keyof QuestionDraft>(key: K, value: QuestionDraft[K]): void => setDraft((d) => ({ ...d, [key]: value }));
 
@@ -61,8 +63,8 @@ export function QuestionEditor({ question, saving, onSave, onApprove, onDelete, 
       <div className="question-editor__row">
         <label className="field">
           <span>Category</span>
-          <select value={draft.category} disabled={isPicture} onChange={(e) => set('category', e.target.value as Category)}>
-            {CATEGORIES.map((c) => (
+          <select value={draft.category} disabled={isPicture || isExam} onChange={(e) => set('category', e.target.value as Category)}>
+            {(isExam ? (['exam'] as const) : CATEGORIES).map((c) => (
               <option key={c} value={c}>
                 {CATEGORY_LABELS[c]}
               </option>

@@ -1,6 +1,7 @@
 import { withTransaction, type Db, type DbClient } from '../db/pool';
 import { badRequest, conflict, HttpError, notFound } from '../errors';
-import { CATEGORIES, DAILY_DIFFICULTY, DIFFICULTY_ORDER, DIFFICULTY_PLAN, GAME_RULES } from '../shared/rules';
+import { EXAM_DIFFICULTY, EXAM_RULES, findExam, type Exam } from '../shared/exams';
+import { DAILY_DIFFICULTY, DIFFICULTY_ORDER, DIFFICULTY_PLAN, GAME_RULES, PLAY_CATEGORIES } from '../shared/rules';
 import { QuestionManager } from '../shared/questionSelection';
 import { scoreAnswer, type AnswerOutcome } from '../shared/scoring';
 import { applyGameResult, evaluateAchievements, updateDailyRecord } from '../shared/progress';
@@ -12,6 +13,7 @@ import type {
   Category,
   DailyChallengeRecord,
   Difficulty,
+  ExamReport,
   GameCompletion,
   GameMode,
   GameResult,
@@ -30,6 +32,7 @@ interface SessionRow {
   mode: GameMode;
   difficulty: Difficulty;
   date_key: string | null;
+  exam_id: string | null;
   question_ids: string[];
   served_options: string[][];
   /** Answer time this round started with (null for rounds older than this setting). */
@@ -83,6 +86,23 @@ export function resolveDailyDateKey(clientDateKey: string | undefined, now = new
   return clientDateKey;
 }
 
+/** One test: spread evenly over the exam's sections, easier questions first, options shuffled. */
+export function pickExamQuestions(pool: readonly Question[]): Question[] {
+  const rest = shuffle(pool);
+  const used = new Map<string, number>();
+  const uses = (question: Question): number => used.get(question.section ?? '') ?? 0;
+  const picked: Question[] = [];
+  while (picked.length < EXAM_RULES.questionsPerTest && rest.length > 0) {
+    const least = Math.min(...rest.map(uses));
+    const [question] = rest.splice(rest.findIndex((candidate) => uses(candidate) === least), 1);
+    used.set(question.section ?? '', least + 1);
+    picked.push(question);
+  }
+  return picked
+    .sort((a, b) => DIFFICULTY_ORDER.indexOf(a.difficulty) - DIFFICULTY_ORDER.indexOf(b.difficulty))
+    .map((question) => ({ ...question, options: shuffle(question.options) as Question['options'] }));
+}
+
 export class GameService {
   private readonly db: Db;
   private readonly questions: QuestionService;
@@ -100,7 +120,7 @@ export class GameService {
   async availableCategories(): Promise<Category[]> {
     const counts = new Map<Category, number>();
     for (const { category } of await this.questions.getActive()) counts.set(category, (counts.get(category) ?? 0) + 1);
-    return CATEGORIES.filter((category) => (counts.get(category) ?? 0) >= GAME_RULES.questionsPerRound);
+    return PLAY_CATEGORIES.filter((category) => (counts.get(category) ?? 0) >= GAME_RULES.questionsPerRound);
   }
 
   /**
@@ -109,8 +129,13 @@ export class GameService {
    */
   async startSession(
     userId: string,
-    input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[] },
+    input: { mode: GameMode; difficulty?: Difficulty; dateKey?: string; categories?: Category[]; examId?: string },
   ): Promise<GameSessionStart> {
+    if (input.mode === 'exam') {
+      const exam = findExam(input.examId);
+      if (!exam) throw badRequest('Please choose an exam.');
+      return this.startExam(userId, exam);
+    }
     const startedAt = Date.now();
     if ((await this.questions.getActive()).length < GAME_RULES.questionsPerRound) {
       throw new Error('The question bank has too few active questions.');
@@ -121,7 +146,7 @@ export class GameService {
       mode: input.mode,
       difficulty: input.difficulty ?? 'medium',
       dateKey: null,
-      allowed: ready.length > 0 ? ready : CATEGORIES,
+      allowed: ready.length > 0 ? ready : PLAY_CATEGORIES,
       dailyIds: [],
     };
     let categories: Category[] | null = null;
@@ -150,6 +175,7 @@ export class GameService {
           difficulty: round.difficulty,
           dateKey: round.dateKey,
           categories,
+          examId: null,
           secondsPerQuestion: timing.questionSeconds,
           // Every memory question uses the same memorize time, whatever is stored per question.
           questions: started.questions.map((question) => {
@@ -161,6 +187,59 @@ export class GameService {
       const added = Date.now() - startedAt < GENERATION_LIMIT_MS ? await this.supply.create(needs) : 0;
       if (added === 0) throw this.noNewQuestions(needs.length > 0);
     }
+  }
+
+  /** Exams with enough approved questions for a test. */
+  availableExams(): Promise<string[]> {
+    return this.questions.examsWithAtLeast(EXAM_RULES.questionsPerTest);
+  }
+
+  /**
+   * Starts a test for one exam. Like a normal round, it only uses questions this player has never had.
+   * Unlike a normal round it never asks Gemini for more: exam questions are only served after an admin approved them.
+   */
+  private async startExam(userId: string, exam: Exam): Promise<GameSessionStart> {
+    const bank = await this.questions.getActiveForExam(exam.id);
+    if (bank.length < EXAM_RULES.questionsPerTest) {
+      throw new HttpError(503, 'exam_not_ready', `${exam.name} is not ready yet. Please choose another exam.`);
+    }
+    const { sessionId, questions } = await withTransaction(this.db, async (client) => {
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+      const seenRows = await client.query<{ question_id: string }>('SELECT question_id FROM user_seen_questions WHERE user_id = $1', [userId]);
+      const seen = new Set(seenRows.rows.map((row) => row.question_id));
+      const unseen = bank.filter((question) => !seen.has(question.id));
+      if (unseen.length < EXAM_RULES.questionsPerTest) {
+        throw new HttpError(
+          503,
+          'no_new_questions',
+          `There are not enough new ${exam.name} questions left for you. Please choose another exam, or come back later.`,
+        );
+      }
+
+      const picked = pickExamQuestions(unseen);
+      const ids = picked.map((question) => question.id);
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO game_sessions (user_id, mode, difficulty, exam_id, question_ids, served_options, question_seconds)
+         VALUES ($1, 'exam', $2, $3, $4, $5, $6) RETURNING id`,
+        [userId, EXAM_DIFFICULTY, exam.id, ids, JSON.stringify(picked.map((question) => question.options)), EXAM_RULES.secondsPerQuestion],
+      );
+      await client.query('INSERT INTO user_seen_questions (user_id, question_id, session_id) SELECT $1, unnest($2::text[]), $3', [
+        userId,
+        ids,
+        rows[0].id,
+      ]);
+      return { sessionId: rows[0].id, questions: picked };
+    });
+    return {
+      sessionId,
+      mode: 'exam',
+      difficulty: EXAM_DIFFICULTY,
+      dateKey: null,
+      categories: null,
+      examId: exam.id,
+      secondsPerQuestion: EXAM_RULES.secondsPerQuestion,
+      questions: questions.map(toPublicQuestion),
+    };
   }
 
   /**
@@ -344,13 +423,21 @@ export class GameService {
 
       if (session.status === 'completed') {
         // Idempotent: repeat calls return the stored result without double-counting.
-        const result = await this.buildResult(session, answers);
+        const result = await this.withExamReport(client, session, await this.buildResult(session, answers));
         const profile = await getProfile(client, userId);
         return { result, newAchievements: [], previousBest: profile.bestScore, isNewBest: false, profile };
       }
       if (answers.length < session.question_ids.length) throw conflict('Answer every question before finishing.');
 
       const result = await this.buildResult(session, answers);
+
+      if (session.mode === 'exam') {
+        // Exam tests have their own report. They have more time per question, so they stay out of
+        // the game's statistics, achievements and leaderboard.
+        await this.markCompleted(client, result);
+        const profile = await getProfile(client, userId);
+        return { result: await this.withExamReport(client, session, result), newAchievements: [], previousBest: profile.bestScore, isNewBest: false, profile };
+      }
 
       // Lock the stats row so concurrent games cannot lose updates.
       await client.query('INSERT INTO user_stats (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [userId]);
@@ -411,10 +498,7 @@ export class GameService {
         );
       }
 
-      await client.query(
-        `UPDATE game_sessions SET status = 'completed', accuracy = $2, average_response_ms = $3, completed_at = now() WHERE id = $1`,
-        [sessionId, result.accuracy, result.averageResponseMs],
-      );
+      await this.markCompleted(client, result);
 
       const profile = await getProfile(client, userId);
       return { result, newAchievements, previousBest, isNewBest: result.score > previousBest, profile };
@@ -479,10 +563,46 @@ export class GameService {
     if (session.status !== 'completed') throw conflict('This game is not finished.');
     const client = this.db;
     const answers = await this.loadAnswers(client, sessionId);
-    return this.buildResult(session, answers);
+    return this.withExamReport(client, session, await this.buildResult(session, answers));
   }
 
   // -------------------------------------------------------------------------
+
+  private async markCompleted(client: DbClient, result: GameResult): Promise<void> {
+    await client.query(
+      `UPDATE game_sessions SET status = 'completed', accuracy = $2, average_response_ms = $3, completed_at = now() WHERE id = $1`,
+      [result.sessionId, result.accuracy, result.averageResponseMs],
+    );
+  }
+
+  /** Adds the section scores and the recent average to a completed exam test; other results are returned as they are. */
+  private async withExamReport(client: DbClient | Db, session: SessionRow, result: GameResult): Promise<GameResult> {
+    if (!session.exam_id) return result;
+    // Up to and including this test, so an old result still reads the same later.
+    const { rows } = await client.query<{ accuracy: number }>(
+      `SELECT accuracy FROM game_sessions
+       WHERE user_id = $1 AND exam_id = $2 AND status = 'completed'
+         AND completed_at <= (SELECT completed_at FROM game_sessions WHERE id = $3)
+       ORDER BY completed_at DESC`,
+      [session.user_id, session.exam_id, session.id],
+    );
+    const recent = rows.slice(0, EXAM_RULES.recentTests);
+    const sections = new Map<string, ExamReport['sections'][number]>();
+    for (const { question, isCorrect } of result.answers) {
+      const name = question.section ?? 'Other';
+      const entry = sections.get(name) ?? { name, correct: 0, total: 0 };
+      entry.total += 1;
+      if (isCorrect) entry.correct += 1;
+      sections.set(name, entry);
+    }
+    const exam: ExamReport = {
+      examId: session.exam_id,
+      sections: [...sections.values()],
+      testsTaken: rows.length,
+      recentAccuracy: Math.round(recent.reduce((sum, row) => sum + row.accuracy, 0) / Math.max(recent.length, 1)),
+    };
+    return { ...result, exam };
+  }
 
   private async lockSession(client: DbClient, userId: string, sessionId: string): Promise<SessionRow> {
     const { rows } = await client.query<SessionRow>('SELECT * FROM game_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [

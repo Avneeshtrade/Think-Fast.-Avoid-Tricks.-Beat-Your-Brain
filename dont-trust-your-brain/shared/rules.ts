@@ -49,7 +49,11 @@ export const CATEGORIES: readonly Category[] = [
   'entertainment',
   'nature',
   'food',
+  'exam',
 ];
+
+/** Categories of the brain-teaser game. Exam questions are only used in exam tests. */
+export const PLAY_CATEGORIES: readonly Category[] = CATEGORIES.filter((category) => category !== 'exam');
 
 export const DAILY_DIFFICULTY: Difficulty = 'medium';
 
@@ -70,6 +74,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   entertainment: 'Movies & Music',
   nature: 'Animals & Nature',
   food: 'Food & Cooking',
+  exam: 'Exams & Subjects',
 };
 
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = {

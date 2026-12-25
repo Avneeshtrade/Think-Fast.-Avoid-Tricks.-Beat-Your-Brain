@@ -189,9 +189,11 @@ export const api = {
   // ---- Games ----
   /** Categories that have enough questions to play. */
   categories: async (): Promise<Category[]> => (await request<{ categories: Category[] }>('/games/categories', { auth: true })).categories,
+  /** Ids of the exams that have enough approved questions. */
+  exams: async (): Promise<string[]> => (await request<{ examIds: string[] }>('/games/exams', { auth: true })).examIds,
   /** `categories` limits a classic round to those categories; leave it out for all of them. */
-  startGame: (mode: GameMode, difficulty: Difficulty, dateKey: string, categories?: Category[]) =>
-    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey, categories }, auth: true, timeoutMs: START_TIMEOUT_MS }),
+  startGame: (mode: GameMode, difficulty: Difficulty, dateKey: string, categories?: Category[], examId?: string) =>
+    request<GameSessionStart>('/games', { method: 'POST', body: { mode, difficulty, dateKey, categories, examId }, auth: true, timeoutMs: START_TIMEOUT_MS }),
   submitAnswer: (sessionId: string, submission: AnswerSubmission) =>
     request<AnswerFeedback>(`/games/${sessionId}/answers`, { method: 'POST', body: submission, auth: true }),
   completeGame: (sessionId: string) => request<GameCompletion>(`/games/${sessionId}/complete`, { method: 'POST', auth: true }),
@@ -203,7 +205,7 @@ export const api = {
     saveTiming: (timing: GameTiming) => request<GameTiming>('/admin/settings', { method: 'PUT', body: timing, auth: true }),
     aiConfig: () => request<AiConfig>('/admin/ai/config', { auth: true }),
     stats: () => request<AdminQuestionStats>('/admin/questions/stats', { auth: true }),
-    list: (filters: { status?: string; category?: Category | ''; source?: QuestionSource | ''; search?: string; limit?: number; offset?: number }) => {
+    list: (filters: { status?: string; category?: Category | ''; examId?: string; source?: QuestionSource | ''; search?: string; limit?: number; offset?: number }) => {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(filters)) {
         if (value !== undefined && value !== '') params.set(key, String(value));
@@ -216,9 +218,9 @@ export const api = {
     update: (id: string, draft: QuestionDraft) =>
       request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}`, { method: 'PUT', body: draft, auth: true }),
     approve: (id: string) => request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}/approve`, { method: 'POST', auth: true }),
-    /** Publishes every pending draft, or only those of one category. */
-    approveAll: (category?: Category) =>
-      request<{ approved: number }>('/admin/questions/approve-all', { method: 'POST', body: { category }, auth: true }),
+    /** Publishes every pending draft, or only those of one category or exam. */
+    approveAll: (category?: Category, examId?: string) =>
+      request<{ approved: number }>('/admin/questions/approve-all', { method: 'POST', body: { category, examId }, auth: true }),
     setActive: (id: string, active: boolean) =>
       request<AdminQuestion>(`/admin/questions/${encodeURIComponent(id)}/active`, { method: 'POST', body: { active }, auth: true }),
     remove: (id: string) => request<void>(`/admin/questions/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true }),

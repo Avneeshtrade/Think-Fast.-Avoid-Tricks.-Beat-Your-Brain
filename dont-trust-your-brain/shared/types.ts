@@ -23,7 +23,9 @@ export type Category =
   | 'technology'
   | 'entertainment'
   | 'nature'
-  | 'food';
+  | 'food'
+  /** Belongs to one exam or subject (see exams.ts); never part of a normal round. */
+  | 'exam';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
@@ -69,6 +71,9 @@ export interface Question {
   explanation: string;
   visual?: QuestionVisual;
   memorize?: MemorizeStep;
+  /** Exam questions only: the exam (id in exams.ts) and its section. */
+  examId?: string;
+  section?: string;
 }
 
 /** What the browser receives during a round: the question without its answer or explanation. */
@@ -78,7 +83,7 @@ export type PublicQuestion = Omit<Question, 'correctAnswer' | 'explanation'>;
 // Game session
 // ---------------------------------------------------------------------------
 
-export type GameMode = 'classic' | 'daily';
+export type GameMode = 'classic' | 'daily' | 'exam';
 
 export interface GameSessionStart {
   sessionId: string;
@@ -87,6 +92,8 @@ export interface GameSessionStart {
   dateKey: string | null;
   /** Categories the player picked, or null when the round uses all of them. */
   categories: Category[] | null;
+  /** Exam being tested (exam mode only). */
+  examId: string | null;
   secondsPerQuestion: number;
   questions: PublicQuestion[];
 }
@@ -153,6 +160,19 @@ export interface GameResult {
   averageResponseMs: number | null;
   answers: AnswerRecord[];
   completedAt: number;
+  /** Exam mode only. */
+  exam?: ExamReport;
+}
+
+/** How a player is doing on one exam. */
+export interface ExamReport {
+  examId: string;
+  /** This test, per section. */
+  sections: { name: string; correct: number; total: number }[];
+  /** Tests finished for this exam, including this one. */
+  testsTaken: number;
+  /** Average accuracy (%) of the most recent tests, including this one. */
+  recentAccuracy: number;
 }
 
 export type SoundEffect =
@@ -356,6 +376,8 @@ export interface AdminQuestionStats {
   byCategory: Record<Category, number>;
   /** Active + pending questions per category and difficulty (used to fill gaps with AI). */
   coverage: Record<Category, Record<Difficulty, number>>;
+  /** Active + pending questions per exam id. Exams without questions are left out. */
+  exams: Record<string, number>;
 }
 
 export interface AiConfig {
@@ -370,6 +392,9 @@ export interface AiConfig {
 
 export interface GenerateQuestionsRequest {
   category: Category;
+  /** Needed when the category is 'exam'. */
+  examId?: string;
+  /** Not used for exams: each batch mixes difficulties. */
   difficulty: Difficulty;
   count: number;
   topic?: string;

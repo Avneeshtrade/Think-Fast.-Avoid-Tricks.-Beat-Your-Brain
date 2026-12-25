@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCheck, ChevronDown, ChevronUp, Plus, RotateCcw, Search, Square, Wand2 } from 'lucide-react';
 import { BulkGenerate } from '../components/BulkGenerate';
+import { ExamGenerate } from '../components/ExamGenerate';
+import { ExamSelect } from '../components/ExamSelect';
 import { Header } from '../components/Header';
 import { NumberField } from '../components/NumberField';
 import { QuestionEditor } from '../components/QuestionEditor';
@@ -17,6 +19,7 @@ import type {
   QuestionDraft,
   QuestionSource,
 } from '../game/types/game.types';
+import { findExam } from '../../shared/exams';
 import { useGenerationRun, type GenerationRun } from '../hooks/useGenerationRun';
 import { api } from '../services/apiClient';
 
@@ -108,7 +111,7 @@ function GeneratePanel({ ai, run }: { ai: AiConfig; run: GenerationRun }) {
   return (
     <section className="card">
       <h2>Generate for one category</h2>
-      <p className="muted">New questions are saved as drafts. Players only see them after you review and approve them. Questions the game creates by itself, when a player has run out, go live without review.</p>
+      <p className="muted">New questions are saved as drafts. Players only see them after you review and approve them. Questions the game creates by itself, when a player has run out, go live without review. Exam questions never do.</p>
       <div className="admin-form">
         <label className="field">
           <span>Category</span>
@@ -161,6 +164,7 @@ function GenerateTab({ ai, stats, onProgress }: { ai: AiConfig; stats: AdminQues
   return (
     <>
       <RunStatus run={run} />
+      <ExamGenerate ai={ai} stats={stats} run={run} />
       <BulkGenerate ai={ai} stats={stats} run={run} />
       <GeneratePanel ai={ai} run={run} />
     </>
@@ -211,7 +215,8 @@ function QuestionRow({ question, onChanged }: { question: AdminQuestion; onChang
           <span className="admin-question__text">{current.text}</span>
         </button>
         <div className="admin-question__meta">
-          <span className="chip">{CATEGORY_LABELS[current.category]}</span>
+          <span className="chip">{findExam(current.examId)?.name ?? CATEGORY_LABELS[current.category]}</span>
+          {current.section && <span className="chip">{current.section}</span>}
           <span className={`chip chip--${current.difficulty}`}>{DIFFICULTY_LABELS[current.difficulty]}</span>
           <span className="chip chip--source">{current.source === 'ai' ? `AI · ${current.aiModel ?? ''}` : current.source}</span>
           <span className="admin-question__status">{status}</span>
@@ -261,6 +266,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState(mode === 'review' ? 'pending' : 'all');
   const [category, setCategory] = useState<Category | ''>('');
+  const [examId, setExamId] = useState('');
   const [source, setSource] = useState<QuestionSource | ''>('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -273,7 +279,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
       setLoading(true);
       setError(null);
       try {
-        const page = await api.admin.list({ status, category, source, search: query, limit: PAGE_SIZE, offset: from });
+        const page = await api.admin.list({ status, category, examId, source, search: query, limit: PAGE_SIZE, offset: from });
         setItems((prev) => (append ? [...prev, ...page.items] : page.items));
         setTotal(page.total);
       } catch (err) {
@@ -282,7 +288,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
         setLoading(false);
       }
     },
-    [status, category, source, query],
+    [status, category, examId, source, query],
   );
 
   useEffect(() => {
@@ -290,14 +296,21 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
     void load(false, 0);
   }, [load, refreshKey]);
 
+  /** Name of the chosen exam or category, for the approve button. */
+  const filterName = findExam(examId)?.name ?? (category ? CATEGORY_LABELS[category] : '');
+  const pickCategory = (value: string): void => {
+    setCategory(value as Category | '');
+    setExamId('');
+  };
+
   const approveAll = async (): Promise<void> => {
-    const what = `${total} ${category ? `${CATEGORY_LABELS[category]} ` : ''}draft${total === 1 ? '' : 's'}`;
+    const what = `${total} ${filterName ? `${filterName} ` : ''}draft${total === 1 ? '' : 's'}`;
     if (!window.confirm(`Approve ${what}? Players can get these questions straight away. Edits you haven't saved are lost.`)) return;
     setApproving(true);
     setNotice(null);
     setError(null);
     try {
-      const { approved } = await api.admin.approveAll(category || undefined);
+      const { approved } = await api.admin.approveAll(category || undefined, examId || undefined);
       setNotice(`${approved} question${approved === 1 ? '' : 's'} approved and live.`);
       onChanged();
     } catch (err) {
@@ -327,7 +340,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
             <option value="inactive">Inactive</option>
             <option value="pending">Pending review</option>
           </select>
-          <select value={category} onChange={(e) => setCategory(e.target.value as Category | '')} aria-label="Category">
+          <select value={category} onChange={(e) => pickCategory(e.target.value)} aria-label="Category">
             <option value="">All categories</option>
             {(Object.keys(CATEGORY_LABELS) as Category[]).map((c) => (
               <option key={c} value={c}>
@@ -335,6 +348,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
               </option>
             ))}
           </select>
+          {category === 'exam' && <ExamSelect value={examId} allLabel="All exams and subjects" onChange={setExamId} />}
           <select value={source} onChange={(e) => setSource(e.target.value as QuestionSource | '')} aria-label="Source">
             <option value="">All sources</option>
             <option value="seed">Built-in</option>
@@ -346,7 +360,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
 
       {mode === 'review' && (
         <div className="admin-filters">
-          <select value={category} onChange={(e) => setCategory(e.target.value as Category | '')} aria-label="Category">
+          <select value={category} onChange={(e) => pickCategory(e.target.value)} aria-label="Category">
             <option value="">All categories</option>
             {(Object.keys(CATEGORY_LABELS) as Category[]).map((c) => (
               <option key={c} value={c}>
@@ -354,6 +368,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
               </option>
             ))}
           </select>
+          {category === 'exam' && <ExamSelect value={examId} allLabel="All exams and subjects" onChange={setExamId} />}
         </div>
       )}
 
@@ -364,7 +379,7 @@ function QuestionList({ mode, refreshKey, onChanged }: { mode: 'review' | 'all';
       {mode === 'review' && total > 0 && !error && (
         <button type="button" className="btn btn--secondary btn--block approve-all" disabled={approving || loading} onClick={() => void approveAll()}>
           <CheckCheck size={20} aria-hidden="true" />
-          {approving ? 'Approving…' : `Approve all ${total}${category ? ` in ${CATEGORY_LABELS[category]}` : ''}`}
+          {approving ? 'Approving…' : `Approve all ${total}${filterName ? ` in ${filterName}` : ''}`}
         </button>
       )}
       {notice && (

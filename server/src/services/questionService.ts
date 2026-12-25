@@ -12,6 +12,8 @@ interface QuestionRow {
   visual: QuestionVisual | null;
   memorize: MemorizeStep | null;
   is_active: boolean;
+  exam_id: string | null;
+  section: string | null;
 }
 
 function fromRow(row: QuestionRow): Question {
@@ -26,6 +28,8 @@ function fromRow(row: QuestionRow): Question {
   };
   if (row.visual) question.visual = row.visual;
   if (row.memorize) question.memorize = row.memorize;
+  if (row.exam_id) question.examId = row.exam_id;
+  if (row.section) question.section = row.section;
   return question;
 }
 
@@ -40,6 +44,7 @@ export function toPublicQuestion(question: Question): PublicQuestion {
 interface BankCache {
   all: Map<string, Question>;
   active: Question[];
+  byExam: Map<string, Question[]>;
   loadedAt: number;
 }
 
@@ -61,17 +66,21 @@ export class QuestionService {
 
   private async load(): Promise<BankCache> {
     const { rows } = await this.db.query<QuestionRow>(
-      `SELECT id, category, difficulty, text, options, correct_answer, explanation, visual, memorize, is_active
+      `SELECT id, category, difficulty, text, options, correct_answer, explanation, visual, memorize, is_active, exam_id, section
        FROM questions ORDER BY id`,
     );
     const all = new Map<string, Question>();
     const active: Question[] = [];
+    const byExam = new Map<string, Question[]>();
     for (const row of rows) {
       const question = fromRow(row);
       all.set(question.id, question);
-      if (row.is_active) active.push(question);
+      if (!row.is_active) continue;
+      if (!question.examId) active.push(question);
+      else if (byExam.has(question.examId)) byExam.get(question.examId)?.push(question);
+      else byExam.set(question.examId, [question]);
     }
-    return { all, active, loadedAt: Date.now() };
+    return { all, active, byExam, loadedAt: Date.now() };
   }
 
   private async ensureFresh(): Promise<BankCache> {
@@ -90,8 +99,18 @@ export class QuestionService {
     return this.loading;
   }
 
+  /** Active questions of the brain-teaser game (exam questions are kept apart). */
   async getActive(): Promise<Question[]> {
     return (await this.ensureFresh()).active;
+  }
+
+  /** Exams with at least `minimum` active questions. */
+  async examsWithAtLeast(minimum: number): Promise<string[]> {
+    return [...(await this.ensureFresh()).byExam].filter(([, questions]) => questions.length >= minimum).map(([examId]) => examId);
+  }
+
+  async getActiveForExam(examId: string): Promise<Question[]> {
+    return (await this.ensureFresh()).byExam.get(examId) ?? [];
   }
 
   /** Includes inactive questions, so old games can still be reviewed. */

@@ -7,6 +7,7 @@ export {
   DAILY_DIFFICULTY,
   TIMING_LIMITS,
   CATEGORIES,
+  PLAY_CATEGORIES,
   CATEGORY_LABELS,
   DIFFICULTY_LABELS,
 } from '../../../shared/rules';

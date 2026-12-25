@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Flame, Home as HomeIcon, ListChecks, RotateCcw, Sparkles, Target, Trophy, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Flame, GraduationCap, Home as HomeIcon, ListChecks, RotateCcw, Sparkles, Target, Trophy, XCircle } from 'lucide-react';
 import { AchievementIcon } from '../components/AchievementIcon';
 import { AdSlot } from '../components/AdSlot';
+import { ExamResult, examVerdict } from '../components/ExamResult';
 import { Modal } from '../components/Modal';
 import { QuestionCard } from '../components/QuestionCard';
 import { GuideLinks } from '../components/SiteLinks';
 import type { ResultSummary } from '../hooks/useGame';
 import { ACHIEVEMENTS, getPerformanceMessage } from '../services/progressService';
+import { findExam } from '../../shared/exams';
 import { audioService } from '../services/audioService';
 import { formatNumber } from '../utils/helpers';
 
@@ -16,9 +18,10 @@ interface ResultProps {
   starting: boolean;
   onPlayAgain: () => void;
   onHome: () => void;
+  onExams: () => void;
 }
 
-export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: ResultProps) {
+export function Result({ summary, bestScore, starting, onPlayAgain, onHome, onExams }: ResultProps) {
   const [reviewOpen, setReviewOpen] = useState(false);
 
   useEffect(() => {
@@ -44,18 +47,25 @@ export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: Re
   }
 
   const { result, newAchievements, isNewBest } = summary;
-  const performance = getPerformanceMessage(result.accuracy);
+  const { exam } = result;
+  const verdict = exam ? examVerdict(exam) : null;
+  const performance = verdict ? { title: verdict.title, message: verdict.advice } : getPerformanceMessage(result.accuracy);
+  const modeLabel = exam
+    ? `${findExam(exam.examId)?.name ?? 'Exam'} test`
+    : result.mode === 'daily'
+      ? `Daily Challenge • ${result.dateKey}`
+      : 'Classic Round';
   const unlocked = ACHIEVEMENTS.filter((a) => newAchievements.includes(a.id));
 
   return (
     <main className="page result">
       <section className="result-hero">
-        <p className="result-hero__mode">{result.mode === 'daily' ? `Daily Challenge • ${result.dateKey}` : 'Classic Round'}</p>
+        <p className="result-hero__mode">{modeLabel}</p>
         <h1>{performance.title}</h1>
         <p className="result-hero__message">{performance.message}</p>
-        <div className="final-score" aria-label={`Final score ${result.score}`}>
-          <span className="final-score__value">{formatNumber(result.score)}</span>
-          <span className="final-score__label">points</span>
+        <div className="final-score" aria-label={exam ? `${result.correct} of ${result.totalQuestions} correct` : `Final score ${result.score}`}>
+          <span className="final-score__value">{exam ? `${result.correct}/${result.totalQuestions}` : formatNumber(result.score)}</span>
+          <span className="final-score__label">{exam ? 'correct' : 'points'}</span>
         </div>
         {isNewBest && (
           <p className="new-best">
@@ -87,8 +97,8 @@ export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: Re
         </div>
         <div className="result-stat">
           <Trophy size={20} aria-hidden="true" />
-          <strong>{formatNumber(bestScore)}</strong>
-          <span>Best score</span>
+          <strong>{exam ? exam.testsTaken : formatNumber(bestScore)}</strong>
+          <span>{exam ? 'Tests taken' : 'Best score'}</span>
         </div>
         <div className="result-stat">
           <Flame size={20} aria-hidden="true" />
@@ -96,6 +106,8 @@ export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: Re
           <span>Highest streak</span>
         </div>
       </section>
+
+      {exam && <ExamResult report={exam} />}
 
       {unlocked.length > 0 && (
         <section className="unlocked" aria-label="New achievements">
@@ -117,11 +129,16 @@ export function Result({ summary, bestScore, starting, onPlayAgain, onHome }: Re
       <nav className="result-actions" aria-label="Next steps">
         <button type="button" className="btn btn--primary btn--large" onClick={onPlayAgain} disabled={starting}>
           {starting ? <span className="spinner spinner--small" aria-hidden="true" /> : <RotateCcw size={20} aria-hidden="true" />}
-          {starting ? 'Preparing new questions…' : 'Play Again'}
+          {starting ? 'Preparing new questions…' : exam ? 'Take another test' : 'Play Again'}
         </button>
         <button type="button" className="btn btn--secondary" onClick={() => setReviewOpen(true)}>
           <ListChecks size={20} aria-hidden="true" /> Review Answers
         </button>
+        {exam && (
+          <button type="button" className="btn btn--secondary" onClick={onExams}>
+            <GraduationCap size={20} aria-hidden="true" /> Choose another exam
+          </button>
+        )}
         <button type="button" className="btn btn--ghost" onClick={onHome}>
           <HomeIcon size={20} aria-hidden="true" /> Back to Home
         </button>
