@@ -36,8 +36,8 @@ export interface GameController {
   starting: boolean;
   lastSummary: ResultSummary | null;
   /** Asks the backend for a new round. Resolves false and sets `error` on failure.
-   *  Passing `categories` remembers them for this and later classic rounds. */
-  startGame: (mode: GameMode, categories?: Category[] | null) => Promise<boolean>;
+   *  Passing `categories` remembers them for this and later classic rounds. Exam mode needs an `examId`. */
+  startGame: (mode: GameMode, categories?: Category[] | null, examId?: string) => Promise<boolean>;
   submitAnswer: (submission: AnswerSubmission) => Promise<AnswerFeedback>;
   completeGame: () => Promise<ResultSummary>;
   abandonGame: () => void;
@@ -136,7 +136,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
   }, []);
 
   const startGame = useCallback(
-    async (mode: GameMode, picked?: Category[] | null): Promise<boolean> => {
+    async (mode: GameMode, picked?: Category[] | null, examId?: string): Promise<boolean> => {
       setStarting(true);
       setError(null);
       const chosen = picked === undefined ? categories : picked;
@@ -148,7 +148,7 @@ export function useGame(user: PublicUser | null, authStatus: 'loading' | 'authen
         const dateKey = toDateKey();
         setTodayKey(dateKey);
         // The daily challenge is the same for everyone, so categories only apply to classic rounds.
-        const session = await api.startGame(mode, settings.difficulty, dateKey, mode === 'classic' && chosen ? chosen : undefined);
+        const session = await api.startGame(mode, settings.difficulty, dateKey, mode === 'classic' && chosen ? chosen : undefined, examId);
         setLaunch({ session, animationsEnabled: settings.animationsEnabled });
         setLaunchKey((key) => key + 1);
         return true;

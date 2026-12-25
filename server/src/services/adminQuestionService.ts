@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { withTransaction, type Db, type Queryable } from '../db/pool';
 import { badRequest, conflict, notFound, HttpError } from '../errors';
 import type { JsonGenerator } from '../ai/gemini';
-import { CATEGORIES, CATEGORY_LABELS, DIFFICULTIES } from '../shared/rules';
-import { normalizeDraft, QUESTION_LIMITS, questionFingerprint, validateQuestionDraft } from '../shared/questionValidation';
+import { findExam, EXAM_RULES, type Exam } from '../shared/exams';
+import { CATEGORIES, CATEGORY_LABELS, DIFFICULTIES, PLAY_CATEGORIES } from '../shared/rules';
+import { EXAM_QUESTION_LIMITS, normalizeDraft, QUESTION_LIMITS, questionFingerprint, validateQuestionDraft } from '../shared/questionValidation';
 import type {
   AdminQuestion,
   AdminQuestionList,
@@ -22,7 +23,7 @@ import type { QuestionService } from './questionService';
 import type { SettingsService } from './settingsService';
 
 /** Picture-based categories are drawn by the game engine, so they are authored by hand. */
-export const AI_CATEGORIES: readonly Category[] = CATEGORIES.filter((category) => category !== 'visual' && category !== 'illusion');
+export const AI_CATEGORIES: readonly Category[] = PLAY_CATEGORIES.filter((category) => category !== 'visual' && category !== 'illusion');
 export const AI_MAX_PER_REQUEST = 10;
 
 interface AdminQuestionRow {
@@ -41,19 +42,23 @@ interface AdminQuestionRow {
   ai_model: string | null;
   created_at: Date;
   updated_at: Date;
+  exam_id: string | null;
+  section: string | null;
   times_played: string;
   times_correct: string;
 }
 
 const SELECT_ADMIN = `
   SELECT q.id, q.category, q.difficulty, q.text, q.options, q.correct_answer, q.explanation, q.visual, q.memorize,
-         q.is_active, q.source, q.review_status, q.ai_model, q.created_at, q.updated_at,
+         q.is_active, q.source, q.review_status, q.ai_model, q.created_at, q.updated_at, q.exam_id, q.section,
          COALESCE(a.times_played, 0) AS times_played, COALESCE(a.times_correct, 0) AS times_correct
   FROM questions q
   LEFT JOIN (
     SELECT question_id, count(*) AS times_played, count(*) FILTER (WHERE is_correct) AS times_correct
     FROM game_answers GROUP BY question_id
   ) a ON a.question_id = q.id`;
+
+const COUNT_ACTIVE = `SELECT count(*) AS n FROM questions WHERE is_active AND category <> 'exam' AND difficulty = $1`;
 
 function fromRow(row: AdminQuestionRow): AdminQuestion {
   const played = Number(row.times_played);
@@ -76,6 +81,8 @@ function fromRow(row: AdminQuestionRow): AdminQuestion {
   };
   if (row.visual) question.visual = row.visual;
   if (row.memorize) question.memorize = row.memorize;
+  if (row.exam_id) question.examId = row.exam_id;
+  if (row.section) question.section = row.section;
   return question;
 }
 
@@ -83,6 +90,7 @@ export interface ListFilters {
   status?: 'all' | 'active' | 'inactive' | 'pending';
   category?: Category;
   difficulty?: Difficulty;
+  examId?: string;
   source?: QuestionSource;
   search?: string;
   limit: number;
@@ -136,6 +144,74 @@ const DIFFICULTY_GUIDANCE: Record<Difficulty, string> = {
   hard: 'Hard: a strong trap or multi-step reasoning, but still solvable within the time limit.',
 };
 
+/** A generated question on its way into the bank. */
+interface NewQuestion {
+  draft: QuestionDraft;
+  exam?: Exam;
+  section?: string;
+}
+
+const LATEX = /\\(frac|sqrt|times|cdot|text|left|right|int|sum|alpha|beta|theta|pi|lambda|Delta|log|sin|cos|tan|lim|infty|mathrm|begin)\b|\$[^$]*[\\^_][^$]*\$/;
+
+/** "working" comes before the answer, so the model solves the question before choosing an option. It is not stored. */
+function examSchema(exam: Exam): Record<string, unknown> {
+  return {
+    type: 'OBJECT',
+    properties: {
+      questions: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            section: { type: 'STRING', format: 'enum', enum: [...exam.sections] },
+            difficulty: { type: 'STRING', format: 'enum', enum: [...DIFFICULTIES] },
+            text: { type: 'STRING' },
+            working: { type: 'STRING' },
+            options: { type: 'ARRAY', items: { type: 'STRING' } },
+            correctAnswer: { type: 'STRING' },
+            explanation: { type: 'STRING' },
+          },
+          required: ['section', 'difficulty', 'text', 'working', 'options', 'correctAnswer', 'explanation'],
+          propertyOrdering: ['section', 'difficulty', 'text', 'working', 'options', 'correctAnswer', 'explanation'],
+        },
+      },
+    },
+    required: ['questions'],
+  };
+}
+
+const EXAM_SYSTEM_INSTRUCTION = [
+  'You write original multiple-choice practice questions for exams and school or university subjects.',
+  `Candidates get ${EXAM_RULES.secondsPerQuestion} seconds per question and choose 1 of 4 options.`,
+  'Rules for every question:',
+  '- Match the real syllabus, level and style of the exam. Write new questions; never copy real past papers.',
+  `- Question text: at most ${EXAM_QUESTION_LIMITS.textMax} characters and complete by itself: no pictures, tables, audio or long passages.`,
+  `- Exactly 4 options, each at most ${EXAM_QUESTION_LIMITS.optionMax} characters, all different, similar in length and style.`,
+  '- "working": solve the question step by step BEFORE writing the options.',
+  '- Exactly ONE option is correct beyond any doubt; the other three are typical mistakes.',
+  '- correctAnswer must be copied character-for-character from the options.',
+  `- explanation: at most ${QUESTION_LIMITS.explanationMax} characters, showing the key step or reason.`,
+  '- Plain text only. Write maths with Unicode (x², √3, π, ≤, H₂O, 3/4). Never use LaTeX, Markdown or HTML.',
+  '- Settled facts only: no current affairs, office holders, prices, or limits and laws that change often.',
+  '- Law, civics and history questions must be neutral and factual, never opinions.',
+  '- Write in English, unless the exam name says the questions are in another language or the section tests another language.',
+  'Double-check every answer before responding. Respond only with JSON matching the schema.',
+].join('\n');
+
+function examPrompt(exam: Exam, count: number, topic: string | undefined, examples: string[]): string {
+  const lines = [
+    `Write ${count} NEW practice questions for: ${exam.name} (${exam.fullName}), ${exam.country}.`,
+    `Sections: ${exam.sections.join('; ')}. Spread the questions evenly over the sections.`,
+    'Mix the difficulty for this exam: about one third easy, one third medium, one third hard.',
+  ];
+  if (topic?.trim()) lines.push(`Topic requested by the admin: ${topic.trim().slice(0, 120)}`);
+  if (examples.length > 0) {
+    lines.push('Existing questions — do NOT repeat or closely paraphrase these:');
+    for (const example of examples) lines.push(`- ${example}`);
+  }
+  return lines.join('\n');
+}
+
 /** Identifies a question. Memory questions often share a text ("What was the 3rd item?") and differ in what is memorized. */
 function questionKey(text: string, memorize: { content: string } | null | undefined): string {
   return memorize ? `${questionFingerprint(text)}|${memorize.content.toLowerCase().replace(/\s+/g, ' ').trim()}` : questionFingerprint(text);
@@ -187,6 +263,7 @@ export class AdminQuestionService {
     if (filters.status === 'pending') where.push(`q.review_status = 'pending'`);
     if (filters.category) add('q.category = ?', filters.category);
     if (filters.difficulty) add('q.difficulty = ?', filters.difficulty);
+    if (filters.examId) add('q.exam_id = ?', filters.examId);
     if (filters.source) add('q.source = ?', filters.source);
     // The search clause uses its single parameter twice ($n for both text and id).
     if (filters.search?.trim()) add(`(q.text ILIKE ? OR q.id ILIKE $${params.length + 1})`, `%${filters.search.trim()}%`);
@@ -202,8 +279,8 @@ export class AdminQuestionService {
   }
 
   async stats(): Promise<AdminQuestionStats> {
-    const { rows } = await this.db.query<{ category: Category; difficulty: Difficulty; source: QuestionSource; is_active: boolean; review_status: ReviewStatus; n: string }>(
-      `SELECT category, difficulty, source, is_active, review_status, count(*) AS n FROM questions GROUP BY 1, 2, 3, 4, 5`,
+    const { rows } = await this.db.query<{ category: Category; difficulty: Difficulty; source: QuestionSource; is_active: boolean; review_status: ReviewStatus; exam_id: string | null; n: string }>(
+      `SELECT category, difficulty, source, is_active, review_status, exam_id, count(*) AS n FROM questions GROUP BY 1, 2, 3, 4, 5, 6`,
     );
     const stats: AdminQuestionStats = {
       total: 0,
@@ -212,6 +289,7 @@ export class AdminQuestionService {
       bySource: { seed: 0, ai: 0, manual: 0 },
       byCategory: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>,
       coverage: Object.fromEntries(CATEGORIES.map((c) => [c, { easy: 0, medium: 0, hard: 0 }])) as AdminQuestionStats['coverage'],
+      exams: {},
     };
     for (const row of rows) {
       const n = Number(row.n);
@@ -220,7 +298,10 @@ export class AdminQuestionService {
       if (row.review_status === 'pending') stats.pending += n;
       stats.bySource[row.source] += n;
       stats.byCategory[row.category] += n;
-      if (row.is_active || row.review_status === 'pending') stats.coverage[row.category][row.difficulty] += n;
+      if (row.is_active || row.review_status === 'pending') {
+        stats.coverage[row.category][row.difficulty] += n;
+        if (row.exam_id) stats.exams[row.exam_id] = (stats.exams[row.exam_id] ?? 0) + n;
+      }
     }
     return stats;
   }
@@ -233,6 +314,7 @@ export class AdminQuestionService {
 
   /** Creates a question by hand. It goes live immediately. */
   async create(draft: QuestionDraft, adminId: string): Promise<AdminQuestion> {
+    if (draft.category === 'exam') throw badRequest('Exam questions are made with the exam generator.');
     const clean = this.validated(draft);
     await this.ensureNotDuplicate(clean);
     const id = `manual-${clean.category}-${randomBytes(4).toString('hex')}`;
@@ -246,6 +328,7 @@ export class AdminQuestionService {
     if (existing.visual && draft.category !== existing.category) {
       throw badRequest('Picture questions cannot change category.');
     }
+    if ((existing.category === 'exam') !== (draft.category === 'exam')) throw badRequest('Exam questions cannot change category.');
     const clean = this.validated(draft);
     await this.ensureNotDuplicate(clean, id);
     await this.db.query(
@@ -269,12 +352,12 @@ export class AdminQuestionService {
     return this.get(this.db, id);
   }
 
-  /** Approves every pending draft (optionally only one category) and puts them into rotation. */
-  async approveAll(category?: Category): Promise<number> {
+  /** Approves every pending draft (optionally only one category or exam) and puts them into rotation. */
+  async approveAll(category?: Category, examId?: string): Promise<number> {
     const { rowCount } = await this.db.query(
       `UPDATE questions SET review_status = 'approved', is_active = true, updated_at = now()
-       WHERE review_status = 'pending' AND ($1::text IS NULL OR category = $1)`,
-      [category ?? null],
+       WHERE review_status = 'pending' AND ($1::text IS NULL OR category = $1) AND ($2::text IS NULL OR exam_id = $2)`,
+      [category ?? null, examId ?? null],
     );
     this.questions.invalidate();
     return rowCount ?? 0;
@@ -283,9 +366,9 @@ export class AdminQuestionService {
   async setActive(id: string, active: boolean): Promise<AdminQuestion> {
     const question = await this.get(this.db, id);
     if (active && question.reviewStatus === 'pending') throw conflict('Approve this draft before activating it.');
-    if (!active) {
+    if (!active && question.category !== 'exam') {
       // Keep enough questions for a round in every difficulty.
-      const { rows } = await this.db.query<{ n: string }>('SELECT count(*) AS n FROM questions WHERE is_active AND difficulty = $1', [question.difficulty]);
+      const { rows } = await this.db.query<{ n: string }>(COUNT_ACTIVE, [question.difficulty]);
       if (question.isActive && Number(rows[0].n) <= 10) throw conflict(`At least 10 active ${question.difficulty} questions are required.`);
     }
     await this.db.query('UPDATE questions SET is_active = $2, updated_at = now() WHERE id = $1', [id, active]);
@@ -297,8 +380,8 @@ export class AdminQuestionService {
   async remove(id: string): Promise<void> {
     const question = await this.get(this.db, id);
     if (question.timesPlayed > 0) throw conflict('This question has been played, so it is kept for game history. Deactivate it instead.');
-    if (question.isActive) {
-      const { rows } = await this.db.query<{ n: string }>('SELECT count(*) AS n FROM questions WHERE is_active AND difficulty = $1', [question.difficulty]);
+    if (question.isActive && question.category !== 'exam') {
+      const { rows } = await this.db.query<{ n: string }>(COUNT_ACTIVE, [question.difficulty]);
       if (Number(rows[0].n) <= 10) throw conflict(`At least 10 active ${question.difficulty} questions are required.`);
     }
     await this.db.query('DELETE FROM questions WHERE id = $1', [id]);
@@ -311,7 +394,14 @@ export class AdminQuestionService {
 
   /** With an `adminId` the questions are drafts to review. With null (made for a waiting player) they go live at once. */
   async generate(request: GenerateQuestionsRequest, adminId: string | null, model: string): Promise<GenerateQuestionsResponse> {
-    if (!this.generator) throw new HttpError(503, 'ai_disabled', 'AI generation is not configured. Set GEMINI_API_KEY on the server.');
+    if (request.category === 'exam') {
+      const exam = findExam(request.examId);
+      if (!exam) throw badRequest('Unknown exam.');
+      // Exam questions always wait for an admin's approval.
+      if (adminId === null) throw badRequest('Exam questions can only be generated by an admin.');
+      return this.generateForExam(exam, Math.min(request.count, AI_MAX_PER_REQUEST), request.topic, adminId, model);
+    }
+    const generator = this.requireGenerator();
     if (!AI_CATEGORIES.includes(request.category)) {
       throw badRequest(`AI can generate ${AI_CATEGORIES.map((c) => CATEGORY_LABELS[c]).join(', ')} questions. Picture categories are hand-made.`);
     }
@@ -321,28 +411,17 @@ export class AdminQuestionService {
     // Show Gemini existing questions in this category so it avoids duplicates.
     const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE category = $1 ORDER BY random() LIMIT 200', [request.category]);
 
-    const raw = await this.generator.generateJson({
+    const raw = await generator.generateJson({
       model,
       systemInstruction: this.systemInstruction((await this.settings.getTiming()).questionSeconds),
       prompt: this.prompt(request.category, request.difficulty, count, request.topic, existing.rows.map((row) => row.text)),
       responseSchema: GENERATION_SCHEMA as unknown as Record<string, unknown>,
     });
 
-    const candidates = this.extractCandidates(raw);
-    const created: AdminQuestion[] = [];
-    const rejected: { text: string; reason: string }[] = [];
-
-    // Checked and saved one batch at a time, so parallel requests cannot add the same question twice.
-    await withTransaction(this.db, async (client) => {
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext('generate-questions'))`);
-      const bank = await client.query<{ text: string; correct_answer: string; memorize: MemorizeStep | null }>(
-        'SELECT text, correct_answer, memorize FROM questions',
-      );
-      const seen = new Set(bank.rows.map((row) => questionKey(row.text, row.memorize)));
-      const similar = bank.rows.map((row) => ({ text: row.text, correctAnswer: row.correct_answer }));
-
-      for (const candidate of candidates.slice(0, count)) {
-        const draft: QuestionDraft = {
+    const drafts = this.extractCandidates(raw)
+      .slice(0, count)
+      .map((candidate): NewQuestion => ({
+        draft: {
           category: request.category,
           difficulty: request.difficulty,
           text: candidate.text,
@@ -353,10 +432,67 @@ export class AdminQuestionService {
             request.category === 'memory' && candidate.memorizeContent
               ? { content: candidate.memorizeContent, durationMs: memorizeDuration(request.difficulty, candidate.memorizeContent) }
               : null,
-        };
+        },
+      }));
+    return this.saveGenerated(drafts, adminId, model);
+  }
+
+  /** Writes questions for one exam, spread over its sections and mixing difficulties. */
+  private async generateForExam(exam: Exam, count: number, topic: string | undefined, adminId: string, model: string): Promise<GenerateQuestionsResponse> {
+    const existing = await this.db.query<{ text: string }>('SELECT text FROM questions WHERE exam_id = $1 ORDER BY random() LIMIT 200', [exam.id]);
+    const raw = await this.requireGenerator().generateJson({
+      model,
+      systemInstruction: EXAM_SYSTEM_INSTRUCTION,
+      prompt: examPrompt(exam, count, topic, existing.rows.map((row) => row.text)),
+      responseSchema: examSchema(exam),
+      // Lower than for brain teasers: right answers matter more than surprising ones.
+      temperature: 0.6,
+    });
+    const drafts = this.extractCandidates(raw)
+      .slice(0, count)
+      .map((candidate): NewQuestion => ({
+        draft: {
+          category: 'exam',
+          difficulty: DIFFICULTIES.find((level) => level === candidate.difficulty) ?? 'medium',
+          text: candidate.text,
+          options: candidate.options as QuestionDraft['options'],
+          correctAnswer: candidate.correctAnswer,
+          explanation: candidate.explanation,
+          memorize: null,
+        },
+        exam,
+        section: exam.sections.find((section) => section.toLowerCase() === candidate.section?.trim().toLowerCase()),
+      }));
+    return this.saveGenerated(drafts, adminId, model);
+  }
+
+  private requireGenerator(): JsonGenerator {
+    if (!this.generator) throw new HttpError(503, 'ai_disabled', 'AI generation is not configured. Set GEMINI_API_KEY on the server.');
+    return this.generator;
+  }
+
+  /** Validates generated questions, drops duplicates and stores the rest. */
+  private async saveGenerated(drafts: NewQuestion[], adminId: string | null, model: string): Promise<GenerateQuestionsResponse> {
+    const created: AdminQuestion[] = [];
+    const rejected: { text: string; reason: string }[] = [];
+
+    // Checked and saved one batch at a time, so parallel requests cannot add the same question twice.
+    await withTransaction(this.db, async (client) => {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('generate-questions'))`);
+      const bank = await client.query<{ text: string; correct_answer: string; memorize: MemorizeStep | null; exam_id: string | null }>(
+        'SELECT text, correct_answer, memorize, exam_id FROM questions',
+      );
+      const seen = new Set(bank.rows.map((row) => questionKey(row.text, row.memorize)));
+      // Two exams may well ask similar things, so rewording only counts within the same exam (or the normal game).
+      const examId = drafts[0]?.exam?.id ?? null;
+      const similar = bank.rows.filter((row) => row.exam_id === examId).map((row) => ({ text: row.text, correctAnswer: row.correct_answer }));
+
+      for (const { draft, exam, section } of drafts) {
         const problems = validateQuestionDraft(draft);
+        if (exam && !section) problems.push(`Not in a section of ${exam.name}.`);
+        if (exam && LATEX.test([draft.text, ...draft.options, draft.explanation].join(' '))) problems.push('Contains LaTeX, which the game cannot show.');
         if (problems.length > 0) {
-          rejected.push({ text: candidate.text || '(empty)', reason: problems.join(' ') });
+          rejected.push({ text: draft.text || '(empty)', reason: problems.join(' ') });
           continue;
         }
         const clean = normalizeDraft(draft);
@@ -371,13 +507,13 @@ export class AdminQuestionService {
         }
         seen.add(key);
         similar.push(clean);
-        const id = `ai-${clean.category}-${randomBytes(4).toString('hex')}`;
-        await this.insert(client, id, clean, { source: 'ai', pending: adminId !== null, adminId, model });
+        const id = `ai-${exam?.id ?? clean.category}-${randomBytes(4).toString('hex')}`;
+        await this.insert(client, id, clean, { source: 'ai', pending: adminId !== null, adminId, model, examId: exam?.id, section });
         created.push(await this.get(client, id));
       }
     });
     if (created.length > 0) this.questions.invalidate();
-    if (candidates.length === 0) rejected.push({ text: '(none)', reason: 'Gemini returned no questions. Try again.' });
+    if (drafts.length === 0) rejected.push({ text: '(none)', reason: 'Gemini returned no questions. Try again.' });
     return { model, created, rejected };
   }
 
@@ -414,7 +550,7 @@ export class AdminQuestionService {
     return lines.join('\n');
   }
 
-  private extractCandidates(raw: unknown): { text: string; options: string[]; correctAnswer: string; explanation: string; memorizeContent?: string }[] {
+  private extractCandidates(raw: unknown): { text: string; options: string[]; correctAnswer: string; explanation: string; memorizeContent?: string; section?: string; difficulty?: string }[] {
     if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { questions?: unknown }).questions)) return [];
     const list = (raw as { questions: unknown[] }).questions;
     return list
@@ -425,6 +561,8 @@ export class AdminQuestionService {
         correctAnswer: typeof item.correctAnswer === 'string' ? item.correctAnswer : '',
         explanation: typeof item.explanation === 'string' ? item.explanation : '',
         memorizeContent: typeof item.memorizeContent === 'string' ? item.memorizeContent : undefined,
+        section: typeof item.section === 'string' ? item.section : undefined,
+        difficulty: typeof item.difficulty === 'string' ? item.difficulty : undefined,
       }));
   }
 
@@ -447,12 +585,12 @@ export class AdminQuestionService {
     db: Queryable,
     id: string,
     draft: QuestionDraft,
-    meta: { source: QuestionSource; pending: boolean; adminId: string | null; model: string | null },
+    meta: { source: QuestionSource; pending: boolean; adminId: string | null; model: string | null; examId?: string; section?: string },
   ): Promise<void> {
     await db.query(
       `INSERT INTO questions (id, category, difficulty, text, options, correct_answer, explanation, memorize,
-                              is_active, source, review_status, ai_model, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+                              is_active, source, review_status, ai_model, created_by, exam_id, section)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         id,
         draft.category,
@@ -467,6 +605,8 @@ export class AdminQuestionService {
         meta.pending ? 'pending' : 'approved',
         meta.model,
         meta.adminId,
+        meta.examId ?? null,
+        meta.section ?? null,
       ],
     );
   }

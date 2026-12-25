@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CATEGORY_LABELS, DIFFICULTY_LABELS } from '../game/config/gameConfig';
+import { findExam } from '../../shared/exams';
 import type { Category, Difficulty } from '../game/types/game.types';
 import { ApiError, api } from '../services/apiClient';
 
 export interface GenerationJob {
   category: Category;
+  /** For the category 'exam'. */
+  examId?: string;
   difficulty: Difficulty;
   /** Questions wanted. Any number: it is split into batches. */
   count: number;
@@ -25,7 +28,7 @@ export interface GenerationRun {
 }
 
 /** The server allows 10 AI requests per minute, so start one every 7 seconds at most. */
-const REQUEST_GAP_MS = 7_000;
+export const REQUEST_GAP_MS = 7_000;
 const LIMIT_WAIT_SECONDS = 60;
 const MAX_LIMIT_WAITS = 3;
 const MAX_FAILURES_IN_A_ROW = 3;
@@ -77,7 +80,7 @@ export function useGenerationRun(batchSize: number, onProgress: () => void): Gen
       };
 
       for (const job of jobs) {
-        const name = `${CATEGORY_LABELS[job.category]} · ${DIFFICULTY_LABELS[job.difficulty]}`;
+        const name = findExam(job.examId)?.name ?? `${CATEGORY_LABELS[job.category]} · ${DIFFICULTY_LABELS[job.difficulty]}`;
         let remaining = job.count;
         let emptyBatches = 0;
         let limitWaits = 0;
@@ -89,6 +92,7 @@ export function useGenerationRun(batchSize: number, onProgress: () => void): Gen
           try {
             const response = await api.admin.generate({
               category: job.category,
+              examId: job.examId,
               difficulty: job.difficulty,
               count: Math.min(remaining, batchSize),
               topic,

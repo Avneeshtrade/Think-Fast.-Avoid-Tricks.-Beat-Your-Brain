@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ScoreBoard } from '../components/ScoreBoard';
 import { Timer } from '../components/Timer';
 import { CATEGORY_LABELS, GAME_RULES } from '../game/config/gameConfig';
+import { findExam } from '../../shared/exams';
 import type { AnswerFeedback, AnswerSubmission, GameCallbacks, GameLaunchOptions, HudState } from '../game/types/game.types';
 import { audioService } from '../services/audioService';
 
@@ -95,7 +96,12 @@ export default function Game({ launch, launchKey, submitAnswer, onComplete, onQu
     : session.categories.length === 1
       ? CATEGORY_LABELS[session.categories[0]]
       : `Classic • ${session.categories.length} categories`;
-  const modeLabel = session.mode === 'daily' ? `Daily Challenge • ${session.dateKey ?? ''}` : classicLabel;
+  const modeLabel =
+    session.mode === 'daily'
+      ? `Daily Challenge • ${session.dateKey ?? ''}`
+      : session.mode === 'exam'
+        ? (findExam(session.examId)?.name ?? 'Exam Practice')
+        : classicLabel;
 
   return (
     <main className="page game-page">

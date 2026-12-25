@@ -127,6 +127,7 @@ Models offered by default: `gemini-3.5-flash-lite` (default), `gemini-3.8-flash`
 ### The admin page
 - **Fill all categories**: one button tops up every Gemini category to the number of questions per difficulty you choose. It paces itself, waits when the Gemini limit is hit, and continues where it stopped if you press it again. Keep the Admin page open while it runs.
 - **Generate**: choose a category, a difficulty, how many questions (up to 1,000 per run, sent to Gemini in batches of 10), a model, and an optional topic (for example "space" or "cricket"). Gemini returns structured JSON. The server rejects anything invalid (wrong option count, answer not among the options, too long) and any duplicate of an existing question. Valid questions are saved as **pending drafts**.
+- **Generate for exams & subjects**: choose a type, one exam or subject, or all of them, and how many questions each should have. Drafts are saved in the database. In **Review**, choose the category *Exams & Subjects* and then an exam to approve its drafts together.
 - **Review**: edit drafts (text, options, correct answer, explanation, memorize content), then **Approve** to publish or **Delete** to discard. **Approve all** publishes every draft at once, or every draft in the chosen category. **Pending drafts are never served to players.**
 - **Settings**: change the seconds to answer a question and the seconds to memorize. Saved in the database and used by every new game at once, with no restart or redeploy. Saved values replace `QUESTION_SECONDS` and `MEMORIZE_SECONDS` from `.env`.
 - **Users**: search accounts, **Block** or **Unblock** them, or **Delete** them. Blocking signs the player out at once, stops them logging in and hides them from the leaderboard; their data is kept. Deleting erases the account and all its games. By default it also stops that email and Google account from registering again (undo this under *Deleted and blocked*). You cannot block or delete yourself or another admin.
@@ -145,9 +146,16 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 - Difficulty ramps up within each round (Easy / Medium / Hard setting)
 - **Categories**: before a classic round, players choose one, several or all categories. A category is offered once it has 10 active questions. The choice is remembered in the browser
 - **No repeats**: a player never gets the same question twice, even after *Reset progress*. When too few unseen questions are left, the server asks Gemini for more (needs `GEMINI_API_KEY`) and prepares the next round in the background. These questions are validated and checked for duplicates but **go live without admin review**. If none can be created, the player is asked to pick other categories or try again
+- **Exam Practice**: players pick one of 369 exams and subjects (entrance, government, language, professional and school exams from around the world, plus 28 computer science subjects) and answer 10 questions with 60 seconds each. The result shows a readiness estimate (average of the last 5 tests, target 75%) and a score per section. These tests do not change stats, achievements or the leaderboard. Exam questions are **only served after an admin approved them**: an exam shows as *Coming soon* until it has 10 approved questions, and a player who has had them all is asked to choose another exam
 - **Daily Challenge**: everyone gets the same questions on the same date (category choice does not apply). A question the player already had is swapped for an unseen one
 - 7 achievements, lifetime stats, an all-time leaderboard and a daily leaderboard
 - Keyboard: `1–4` / `A–D` to answer, `Enter` to continue, `Esc` to pause
+
+---
+
+## Adding an exam or subject
+
+Add one line to `shared/exams.ts` in **both** copies: `id | short name | full name | country | section; section; …`. The picker, the Admin page and the server all read that list. Never change or reuse an id, because questions and results are stored under it. Timing and the readiness target are in `EXAM_RULES` in the same file.
 
 ---
 
@@ -161,7 +169,8 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 | `POST /api/auth/refresh` / `logout` | cookie | Rotate or revoke the session (needs the `X-Requested-With: dtby` header) |
 | `GET /api/me` · `PATCH /api/me` · `PUT /api/me/settings` · `DELETE /api/me/progress` | JWT | Profile, display name, settings, reset progress |
 | `GET /api/games/categories` | JWT | Categories players can pick |
-| `POST /api/games` | JWT | Start a round → 10 questions **without answers**. Optional `categories` array limits a classic round |
+| `GET /api/games/exams` | JWT | Ids of the exams with at least 10 approved questions |
+| `POST /api/games` | JWT | Start a round → 10 questions **without answers**. Optional `categories` array limits a classic round. `mode: "exam"` needs an `examId` |
 | `POST /api/games/:id/answers` | JWT | Submit one answer → verdict, correct answer, explanation, score |
 | `POST /api/games/:id/complete` | JWT | Finish → result, stats, achievements, best score |
 | `POST /api/games/:id/abandon` · `GET /api/games` · `GET /api/games/:id` | JWT | Quit a round, game history, game review |
@@ -170,8 +179,8 @@ Admin edits to starter questions are kept even when the server re-seeds the bank
 | `GET /api/admin/blocked-logins` · `DELETE /api/admin/blocked-logins/:id` | admin | Emails of deleted users that may not register; allow one again |
 | `GET/PUT /api/admin/settings` | admin | Read or change the question timing |
 | `GET/POST/PUT/DELETE /api/admin/questions…` | admin | Manage the question bank |
-| `POST /api/admin/questions/approve-all` | admin | Publish all drafts (optional `category`) |
-| `POST /api/admin/questions/generate` | admin | Generate drafts with Gemini |
+| `POST /api/admin/questions/approve-all` | admin | Publish all drafts (optional `category`, `examId`) |
+| `POST /api/admin/questions/generate` | admin | Generate drafts with Gemini. For exams: `category: "exam"` and an `examId` |
 
 ## Database
 

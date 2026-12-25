@@ -26,7 +26,7 @@ import type { Category } from '../game/types/game.types';
 import { api } from '../services/apiClient';
 import { Modal } from './Modal';
 
-const ICONS: Record<Category, LucideIcon> = {
+const ICONS: Record<Exclude<Category, 'exam'>, LucideIcon> = {
   math: Calculator,
   logic: Lightbulb,
   visual: Eye,
@@ -129,7 +129,7 @@ export function CategoryPicker({ initial, starting, onStart, onClose }: Category
           </div>
           <div className="category-picker" role="group" aria-label="Question categories">
             {options.map((category) => {
-              const Icon = ICONS[category];
+              const Icon = category === 'exam' ? Sparkles : ICONS[category];
               const isOn = selected.has(category);
               return (
                 <button

@@ -47,7 +47,7 @@ function QuestionCardComponent({ record, index }: QuestionCardProps) {
     <article className={`question-card question-card--${status}`}>
       <header className="question-card__meta">
         <span className="question-card__number">Q{index + 1}</span>
-        <span className="chip">{CATEGORY_LABELS[question.category]}</span>
+        <span className="chip">{question.section ?? CATEGORY_LABELS[question.category]}</span>
         <span className={`chip chip--${question.difficulty}`}>{DIFFICULTY_LABELS[question.difficulty]}</span>
         <span className="question-card__status">
           <StatusIcon size={18} aria-hidden="true" />

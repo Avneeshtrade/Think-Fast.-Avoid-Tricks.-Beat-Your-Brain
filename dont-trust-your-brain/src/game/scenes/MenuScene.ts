@@ -25,7 +25,7 @@ export class MenuScene extends Phaser.Scene {
     const cy = CANVAS.height / 2;
 
     const { session } = options;
-    const modeLabel = session.mode === 'daily' ? 'DAILY CHALLENGE' : `CLASSIC • ${DIFFICULTY_LABELS[session.difficulty].toUpperCase()}`;
+    const modeLabel = session.mode === 'daily' ? 'DAILY CHALLENGE' : session.mode === 'exam' ? 'EXAM PRACTICE' : `CLASSIC • ${DIFFICULTY_LABELS[session.difficulty].toUpperCase()}`;
     addText(this, cx, cy - 220, modeLabel, {
       fontSize: '30px',
       fontStyle: '700',

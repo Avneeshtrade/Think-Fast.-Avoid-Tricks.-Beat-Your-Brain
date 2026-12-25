@@ -40,7 +40,7 @@ export class AnswerButton extends Phaser.GameObjects.Container {
       color: hex(PALETTE.cyan),
     }).setOrigin(0.5);
 
-    const fontSize = option.length > 18 ? 22 : option.length > 12 ? 25 : 28;
+    const fontSize = option.length > 40 ? 18 : option.length > 18 ? 22 : option.length > 12 ? 25 : 28;
     this.label = addText(scene, 18, 0, option, {
       fontSize: `${fontSize}px`,
       fontStyle: '600',

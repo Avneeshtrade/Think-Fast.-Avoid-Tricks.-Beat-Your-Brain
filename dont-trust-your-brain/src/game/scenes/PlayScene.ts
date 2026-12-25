@@ -8,6 +8,7 @@ import {
   REGISTRY_KEYS,
   SCENE_KEYS,
 } from '../config/gameConfig';
+import { EXAM_RULES } from '../../../shared/exams';
 import { TimerManager } from '../systems/TimerManager';
 import type {
   AnswerFeedback,
@@ -163,7 +164,9 @@ export class PlayScene extends Phaser.Scene {
   }
 
   private updateHeader(question: PublicQuestion): void {
-    const label = CATEGORY_LABELS[question.category].toUpperCase();
+    const name = question.section ?? CATEGORY_LABELS[question.category];
+    // Long section names would run into the difficulty on the right.
+    const label = (name.length > 25 ? `${name.slice(0, 24).trimEnd()}…` : name).toUpperCase();
     this.categoryText.setText(label);
     const chipWidth = this.categoryText.width + 36;
     this.categoryChip.clear();
@@ -286,7 +289,7 @@ export class PlayScene extends Phaser.Scene {
     }
 
     const length = question.text.length;
-    const fontSize = length > 95 ? 30 : length > 60 ? 34 : 40;
+    const fontSize = length > 160 ? 27 : length > 95 ? 30 : length > 60 ? 34 : 40;
     const questionText = addText(this, cx, questionY, question.text, {
       fontSize: `${fontSize}px`,
       fontStyle: '700',
@@ -459,7 +462,8 @@ export class PlayScene extends Phaser.Scene {
 
     // Ignore the same tap that selected the answer.
     this.feedbackReadyAt = this.time.now + 450;
-    this.advanceEvent = this.time.delayedCall(GAME_RULES.feedbackDelayMs, () => this.advance());
+    const delay = this.options.session.mode === 'exam' ? EXAM_RULES.feedbackDelayMs : GAME_RULES.feedbackDelayMs;
+    this.advanceEvent = this.time.delayedCall(delay, () => this.advance());
   }
 
   private advance(): void {

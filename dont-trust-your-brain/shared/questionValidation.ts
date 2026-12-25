@@ -13,6 +13,9 @@ export const QUESTION_LIMITS = {
   memorizeMaxMs: 6000,
 } as const;
 
+/** Exam questions have more time, so they may be longer. */
+export const EXAM_QUESTION_LIMITS = { textMax: 240, optionMax: 60 } as const;
+
 /**
  * Validates a question draft (from an admin or from Gemini).
  * Returns a list of problems; an empty list means the draft is valid.
@@ -22,15 +25,16 @@ export function validateQuestionDraft(draft: QuestionDraft): string[] {
   const text = draft.text?.trim() ?? '';
   const options = Array.isArray(draft.options) ? draft.options.map((o) => (typeof o === 'string' ? o.trim() : '')) : [];
   const explanation = draft.explanation?.trim() ?? '';
+  const { textMax, optionMax } = draft.category === 'exam' ? EXAM_QUESTION_LIMITS : QUESTION_LIMITS;
 
   if (!CATEGORIES.includes(draft.category as Category)) errors.push('Unknown category.');
   if (!DIFFICULTIES.includes(draft.difficulty as Difficulty)) errors.push('Unknown difficulty.');
-  if (text.length < QUESTION_LIMITS.textMin || text.length > QUESTION_LIMITS.textMax) {
-    errors.push(`Question text must be ${QUESTION_LIMITS.textMin}–${QUESTION_LIMITS.textMax} characters.`);
+  if (text.length < QUESTION_LIMITS.textMin || text.length > textMax) {
+    errors.push(`Question text must be ${QUESTION_LIMITS.textMin}–${textMax} characters.`);
   }
   if (options.length !== 4) errors.push('Exactly 4 options are required.');
   if (options.some((o) => o.length === 0)) errors.push('Options cannot be empty.');
-  if (options.some((o) => o.length > QUESTION_LIMITS.optionMax)) errors.push(`Options must be at most ${QUESTION_LIMITS.optionMax} characters.`);
+  if (options.some((o) => o.length > optionMax)) errors.push(`Options must be at most ${optionMax} characters.`);
   if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) errors.push('Options must all be different.');
   if (!options.includes(draft.correctAnswer?.trim() ?? '')) errors.push('The correct answer must be one of the options.');
   if (explanation.length < QUESTION_LIMITS.explanationMin || explanation.length > QUESTION_LIMITS.explanationMax) {
@@ -66,7 +70,7 @@ export function normalizeDraft(draft: QuestionDraft): QuestionDraft {
   };
 }
 
-/** Normalised text used to detect duplicate questions. */
+/** Normalised text used to detect duplicate questions. Keeps letters of every script (some exams are not in English). */
 export function questionFingerprint(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return text.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }

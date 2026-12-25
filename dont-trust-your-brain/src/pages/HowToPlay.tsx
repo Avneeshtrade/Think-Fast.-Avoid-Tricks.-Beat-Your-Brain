@@ -1,6 +1,7 @@
 import { Brain, Calculator, Eye, Lightbulb, Puzzle, ScanEye, Shuffle, Sparkles } from 'lucide-react';
 import { Header } from '../components/Header';
 import { GAME_RULES } from '../game/config/gameConfig';
+import { EXAM_RULES } from '../../shared/exams';
 
 interface HowToPlayProps {
   /** Answer time from the server (set on the Admin page). */
@@ -70,6 +71,15 @@ export function HowToPlay({ onBack, onStart, secondsPerQuestion = GAME_RULES.sec
           <li>Press <kbd>Enter</kbd> or tap to skip the explanation.</li>
           <li>Press <kbd>Esc</kbd> to pause (the timer freezes).</li>
         </ul>
+      </section>
+
+      <section className="card">
+        <h2>Exam Practice</h2>
+        <p>
+          Choose an exam or a computer science subject and answer {EXAM_RULES.questionsPerTest} questions with{' '}
+          {EXAM_RULES.secondsPerQuestion} seconds each. You see how ready you are and which sections need work. Exam tests do not count for
+          your score, achievements or the leaderboard.
+        </p>
       </section>
 
       <section className="card">

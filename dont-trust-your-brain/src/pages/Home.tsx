@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, ShieldCheck, Brain, CalendarDays, Gamepad2, LogIn, LogOut, Play, Settings as SettingsIcon, Trophy } from 'lucide-react';
+import { BarChart3, BookOpen, ShieldCheck, Brain, CalendarDays, Gamepad2, GraduationCap, LogIn, LogOut, Play, Settings as SettingsIcon, Trophy } from 'lucide-react';
 import { AchievementIcon } from '../components/AchievementIcon';
 import { GuideLinks } from '../components/SiteLinks';
 import { DIFFICULTY_LABELS } from '../game/config/gameConfig';
@@ -18,6 +18,7 @@ interface HomeProps {
   isDailyCompletedToday: boolean;
   onStart: () => void;
   onDaily: () => void;
+  onExams: () => void;
   onHowToPlay: () => void;
   onSettings: () => void;
   onLeaderboard: () => void;
@@ -38,6 +39,7 @@ export function Home({
   isDailyCompletedToday,
   onStart,
   onDaily,
+  onExams,
   onHowToPlay,
   onSettings,
   onLeaderboard,
@@ -101,6 +103,9 @@ export function Home({
           <span className="btn__hint">
             {isDailyCompletedToday && daily ? `Done • best ${formatNumber(daily.bestScore)}` : 'New today'}
           </span>
+        </button>
+        <button type="button" className="btn btn--secondary" onClick={onExams} disabled={starting}>
+          <GraduationCap size={20} aria-hidden="true" /> Exam Practice
         </button>
         <div className="menu__row menu__row--three">
           <button type="button" className="btn btn--ghost" onClick={onHowToPlay}>

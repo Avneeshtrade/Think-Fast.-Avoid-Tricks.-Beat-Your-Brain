@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { forbidden, badRequest } from '../errors';
+import { EXAMS } from '../shared/exams';
 import { CATEGORIES, TIMING_LIMITS } from '../shared/rules';
 import { findUserById } from '../services/userService';
 import { AI_CATEGORIES, AI_MAX_PER_REQUEST, type ListFilters } from '../services/adminQuestionService';
@@ -8,6 +9,7 @@ import type { AiConfig, Category, Difficulty, GameTiming, GenerateQuestionsReque
 
 const CATEGORY_ENUM = CATEGORIES;
 const DIFFICULTY_ENUM = ['easy', 'medium', 'hard'];
+const EXAM_ID = { type: 'string', enum: EXAMS.map((exam) => exam.id) } as const;
 
 const draftSchema = {
   type: 'object',
@@ -135,7 +137,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.get('/questions/stats', async () => adminQuestions.stats());
 
   app.get<{
-    Querystring: { status?: ListFilters['status']; category?: Category; difficulty?: Difficulty; source?: QuestionSource; search?: string; limit?: number; offset?: number };
+    Querystring: { status?: ListFilters['status']; category?: Category; difficulty?: Difficulty; examId?: string; source?: QuestionSource; search?: string; limit?: number; offset?: number };
   }>(
     '/questions',
     {
@@ -146,6 +148,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
             status: { type: 'string', enum: ['all', 'active', 'inactive', 'pending'], default: 'all' },
             category: { type: 'string', enum: CATEGORY_ENUM },
             difficulty: { type: 'string', enum: DIFFICULTY_ENUM },
+            examId: EXAM_ID,
             source: { type: 'string', enum: ['seed', 'ai', 'manual'] },
             search: { type: 'string', maxLength: 100 },
             limit: { type: 'integer', minimum: 1, maximum: 100, default: 25 },
@@ -168,6 +171,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           additionalProperties: false,
           properties: {
             category: { type: 'string', enum: CATEGORY_ENUM },
+            examId: EXAM_ID,
             difficulty: { type: 'string', enum: DIFFICULTY_ENUM },
             count: { type: 'integer', minimum: 1, maximum: AI_MAX_PER_REQUEST },
             topic: { type: 'string', maxLength: 120 },
@@ -192,14 +196,14 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     adminQuestions.update(request.params.id, request.body),
   );
 
-  app.post<{ Body: { category?: Category } }>(
+  app.post<{ Body: { category?: Category; examId?: string } }>(
     '/questions/approve-all',
     {
       schema: {
-        body: { type: 'object', additionalProperties: false, properties: { category: { type: 'string', enum: CATEGORY_ENUM } } },
+        body: { type: 'object', additionalProperties: false, properties: { category: { type: 'string', enum: CATEGORY_ENUM }, examId: EXAM_ID } },
       },
     },
-    async (request) => ({ approved: await adminQuestions.approveAll(request.body.category) }),
+    async (request) => ({ approved: await adminQuestions.approveAll(request.body.category, request.body.examId) }),
   );
 
   app.post<{ Params: { id: string } }>('/questions/:id/approve', { schema: { params: idParams } }, async (request) =>
