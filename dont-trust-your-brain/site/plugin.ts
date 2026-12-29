@@ -42,12 +42,17 @@ function loadConfig(root: string): SiteConfig {
   return { ...config, siteUrl, adsense: { ...config.adsense, publisherId } };
 }
 
-/** Tags shared by the game page and every website page. */
-function commonHead(config: SiteConfig, file: string, title: string, description: string): string {
+/**
+ * Tags shared by the game page and every website page. Every page gets the ownership meta tag, but only
+ * guides get the AdSense script: Google does not allow ads on login, navigation, contact or game screens,
+ * and with the script present, Auto ads could add them there.
+ */
+function commonHead(config: SiteConfig, file: string, title: string, description: string, loadAds: boolean): string {
   const url = config.siteUrl ? `${config.siteUrl}/${file}` : '';
   return [
     config.adsense.publisherId && `<meta name="google-adsense-account" content="ca-${config.adsense.publisherId}" />`,
-    config.adsense.publisherId &&
+    loadAds &&
+      config.adsense.publisherId &&
       `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${config.adsense.publisherId}"\n     crossorigin="anonymous"></script>`,
     url && `<link rel="canonical" href="${esc(url)}" />`,
     url && `<meta property="og:url" content="${esc(url)}" />`,
@@ -62,8 +67,8 @@ function commonHead(config: SiteConfig, file: string, title: string, description
 function adUnit(config: SiteConfig): string {
   const { publisherId, articleSlot } = config.adsense;
   if (!publisherId || !articleSlot) return '';
-  return `<aside class="ad" aria-label="Advertisement">
-      <span class="ad__label">Advertisement</span>
+  return `<aside class="ad" aria-label="Advertisements">
+      <span class="ad__label">Advertisements</span>
       <ins class="adsbygoogle" style="display:block" data-ad-client="ca-${publisherId}" data-ad-slot="${articleSlot}" data-ad-format="auto" data-full-width-responsive="true"></ins>
       <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
     </aside>`;
@@ -108,7 +113,7 @@ function renderPage(root: string, config: SiteConfig, page: SitePage, cssVersion
     <meta name="theme-color" content="#0b0618" />
     <title>${esc(fullTitle)}</title>
     <meta name="description" content="${esc(page.description)}" />
-    ${commonHead(config, `${page.slug}.html`, fullTitle, page.description)}
+    ${commonHead(config, `${page.slug}.html`, fullTitle, page.description, isGuide)}
     <link rel="icon" type="image/svg+xml" href="./assets/icons/logo.svg" />
     <link rel="stylesheet" href="./site.css?v=${cssVersion}" />
   </head>
@@ -169,7 +174,7 @@ export function sitePages(): Plugin {
     transformIndexHtml(html) {
       const config = loadConfig(root);
       const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '';
-      return html.replace('<!--site-head-->', () => commonHead(config, '', config.siteName, description));
+      return html.replace('<!--site-head-->', () => commonHead(config, '', config.siteName, description, false));
     },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
