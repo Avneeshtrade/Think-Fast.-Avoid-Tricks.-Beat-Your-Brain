@@ -218,7 +218,7 @@ All settings are in `site.config.json`. Rebuild and redeploy after changing it.
 | --- | --- |
 | `siteUrl` | Your live address, for example `https://www.example.com` |
 | `ownerName`, `contactEmail` | Shown publicly on the About, Contact, Privacy and Terms pages |
-| `adsense.publisherId` | `pub-` and 16 digits. Adds the ownership tag and `ads.txt`, and loads the AdSense script in the `<head>` of every page, including the game |
+| `adsense.publisherId` | `pub-` and 16 digits. Adds the ownership tag to every page, creates `ads.txt`, and loads the AdSense script on the guide pages only |
 | `adsense.articleSlot` | Number of the display ad unit for guide pages |
 | `adsense.resultSlot` | Optional: number of the ad unit below the results screen |
 
@@ -228,6 +228,13 @@ All settings are in `site.config.json`. Rebuild and redeploy after changing it.
 4. In AdSense, open **Privacy & messaging** and publish the European regulations message.
 5. After approval, create display ad units, fill in the slot numbers, then build and deploy.
 
-No ad unit is placed on the game screen, but the AdSense script is loaded there. Keep **Auto ads off** in AdSense, or exclude the home page (`/`) from them, otherwise they could appear over the game. Never click your own ads.
+### Staying within the AdSense Programme policies
+
+- **Where ads may go:** guide pages and, if `resultSlot` is set, below the results. The script is deliberately not in `index.html`, which also holds the login, menu, admin and game screens. Do not add it there.
+- **Keep Auto ads off.** The results ad loads the script inside the game app, so with Auto ads on, ads could then appear over the next round.
+- **Never click your own ads**, ask others to click them, or reward anyone for viewing them. Do not buy traffic from paid-to-click or autosurf sites.
+- **Label ads only** "Advertisements" or "Sponsored Links", and keep them away from buttons, menus and the game.
+- **Consent:** publish the European regulations message in *Privacy & messaging* before showing ads. The privacy policy promises it.
+- **Privacy policy:** update `site/pages/privacy.html` whenever you add an ad network, analytics or anything else that collects data.
 
 LocalStorage keeps a cached copy of settings and stats (`dtby_settings`, `dtby_player_stats` and so on), so the home screen loads instantly. The backend is the source of truth.
